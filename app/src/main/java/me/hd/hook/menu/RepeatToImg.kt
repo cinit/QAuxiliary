@@ -56,6 +56,7 @@ import xyz.nextalone.util.findHostView
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import androidx.core.graphics.createBitmap
 
 
 @FunctionHookEntry
@@ -93,9 +94,14 @@ object RepeatToImg : CommonSwitchFunctionHook(
     }
 
     private fun getViewBitmap(view: ViewGroup): Bitmap {
-        return Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).apply {
-            view.setBackgroundColor(0xFFF1F1F1.toInt())
-            view.draw(Canvas(this))
+        return createBitmap(view.width, view.height).apply {
+            val background = view.background
+            try {
+                view.setBackgroundColor(0xFFF1F1F1.toInt())
+                view.draw(Canvas(this))
+            } finally {
+                view.background = background
+            }
         }
     }
 
