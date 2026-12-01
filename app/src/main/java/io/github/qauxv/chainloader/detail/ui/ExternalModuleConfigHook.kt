@@ -39,25 +39,25 @@ import kotlinx.coroutines.flow.StateFlow
 @UiItemAgentEntry
 object ExternalModuleConfigHook : CommonConfigFunctionHook(SyncUtils.PROC_ANY) {
 
-    override val name: String = "加载外部插件"
-    override val description: CharSequence = "加载兼容 QAuxiliary 私有 API 的第三方模块插件"
+    override val name: String = "外部模块"
+    override val description: CharSequence = "管理兼容 QAuxiliary 私有 API 的第三方模块"
 
     // not used here
     override fun initOnce() = true
     override var isEnabled: Boolean
         get() = true
         set(value) {}
-    override val uiItemLocation: Array<String> = FunctionEntryRouter.Locations.Auxiliary.EXPERIMENTAL_CATEGORY
+    override val uiItemLocation: Array<String> = FunctionEntryRouter.Locations.ModuleCategory.MODULE_CATEGORY
     private val mStateFlow by lazy { MutableStateFlow(getStateFlowText()) }
     override val valueState: StateFlow<String?> by lazy { mStateFlow }
 
     private fun getStateFlowText(): String {
         try {
-            val size = ExternalModuleManager.loadExternalModuleInfoList().size
-            return if (size == 0) {
-                "无"
+            val enabledCount = ExternalModuleManager.loadExternalModuleInfoList().count { it.enable }
+            return if (enabledCount == 0) {
+                "未启用"
             } else {
-                "已启用 $size 个"
+                "已启用 $enabledCount 个"
             }
         } catch (e: Exception) {
             // keep it simple, users may click this item to open the config page to see the full error message

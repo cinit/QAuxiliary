@@ -108,6 +108,12 @@ class ExternalModuleConfigFragment : BaseRootLayoutFragment() {
         val items = ArrayList<DslTMsgListItemInflatable>()
         try {
             val modules = ExternalModuleManager.loadExternalModuleInfoList()
+            items += CategoryItem("添加外部模块") {
+                textItem("添加外部模块", "从已安装的应用添加外部模块", onClick = {
+                    showConfigExternalModuleDialog(null)
+                })
+                description("您需要先将外部模块安装到手机上，然后将其包名和证书 SHA-256 列表添加到此处，才能启用外部模块。")
+            }
             items += CategoryItem("外部模块列表") {
                 if (modules.isEmpty()) {
                     description("当前没有任何外部模块")
@@ -122,14 +128,8 @@ class ExternalModuleConfigFragment : BaseRootLayoutFragment() {
                             )
                         )
                     }
-                    description("此处列出了所有已启用的外部模块插件，您可以在此处查看和管理它们。")
+                    description("此处列出了所有外部模块，您可以在此处查看和管理它们。")
                 }
-            }
-            items += CategoryItem("添加外部模块") {
-                textItem("添加外部模块", "从已安装的应用添加外部模块", onClick = {
-                    showConfigExternalModuleDialog(null)
-                })
-                description("您需要先将外部模块安装到手机上，然后将其包名和证书 SHA-256 列表添加到此处，才能启用外部模块。")
             }
         } catch (e: Exception) {
             items += DescriptionItem("加载外部模块信息失败: \n${Log.getStackTraceString(e)}", textIsSelectable = true)
@@ -288,6 +288,7 @@ class ExternalModuleConfigFragment : BaseRootLayoutFragment() {
             }
         }
         ExternalModuleManager.saveExternalModuleInfoList(currentList.toTypedArray())
+        ExternalModuleConfigHook.notifyStateChanged()
         refreshDslList()
     }
 

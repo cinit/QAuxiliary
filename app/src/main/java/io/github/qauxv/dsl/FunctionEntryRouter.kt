@@ -134,6 +134,7 @@ object FunctionEntryRouter {
                 fragment("cfg-theme", "主题设置")
                 fragmentImpl("cfg-backup-restore", "备份和恢复", BackupRestoreConfigFragment::class.java)
             }
+            category("module-category", "模块", false)
             category("debug-category", "调试", false) {
                 fragment("debug-function", "调试功能", false)
                 fragmentImpl("debug-impl", "故障排查", TroubleshootFragment::class.java)
@@ -290,6 +291,13 @@ object FunctionEntryRouter {
 
             @JvmField
             val THEME_CATEGORY: Array<String> = arrayOf(ANY_CAST_PREFIX, "cfg-theme")
+
+        }
+
+        object ModuleCategory {
+
+            @JvmField
+            val MODULE_CATEGORY: Array<String> = arrayOf(ANY_CAST_PREFIX, "module-category")
 
         }
 
