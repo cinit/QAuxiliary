@@ -75,11 +75,11 @@ import io.github.qauxv.util.Toasts
 import io.github.qauxv.util.requireMinQQVersion
 import io.github.qauxv.util.requireMinTimVersion
 import io.github.qauxv.util.xpcompat.XC_MethodHook
-import nep.timeline.PromptForNoSeqMessage
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.ketal.dispacher.BaseBubbleBuilderHook
 import me.ketal.dispacher.OnBubbleBuilder
 import me.singleneuron.data.MsgRecordData
+import nep.timeline.PromptForNoSeqMessage
 import xyz.nextalone.util.clazz
 import xyz.nextalone.util.findHostView
 import xyz.nextalone.util.method
@@ -374,8 +374,10 @@ object ChatItemShowQQUin : CommonConfigFunctionHook(), OnBubbleBuilder {
         if (isNoSeqMessage)
             return
 
-        if (!isEnabled && !isFlashPicTagNeedShow)
+        if (!isEnabled && !isFlashPicTagNeedShow) {
+            rootView.findViewById<View>(ID_ADD_LAYOUT)?.visibility = View.GONE
             return
+        }
 
         if (requireMinQQVersion(QQVersion.QQ_8_9_63_BETA_11345) || requireMinTimVersion(TIMVersion.TIM_4_0_95_BETA)) {
             if (!rootView.children.map { it.id }.contains(ID_ADD_LAYOUT)) {
@@ -534,6 +536,7 @@ object ChatItemShowQQUin : CommonConfigFunctionHook(), OnBubbleBuilder {
             tailLayout.addView(layout)
         }
 
+        rootView.findViewById<View>(ID_ADD_LAYOUT).visibility = View.VISIBLE
         rootView.findViewById<TextView>(ID_ADD_TEXTVIEW).let {
             it.tag = chatMessage
             it.text = (if (isFlashPicTagNeedShow) "闪照 " else "") + (if (isEnabled) formatTailMessageNt(chatMessage) else "")
@@ -550,7 +553,7 @@ object ChatItemShowQQUin : CommonConfigFunctionHook(), OnBubbleBuilder {
         return chatMessage.javaClass.getDeclaredField("subMsgType").run {
             isAccessible = true
             val subMsgType = getInt(chatMessage)
-            subMsgType == 8194 || subMsgType == 12288
+            (subMsgType and 8192) != 0 || FlashPicHook.INSTANCE.NT_isMarked(chatMessage)
         }
     }
 

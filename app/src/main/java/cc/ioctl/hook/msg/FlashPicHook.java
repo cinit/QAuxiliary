@@ -60,10 +60,15 @@ import top.linl.util.reflect.FieldUtils;
 public class FlashPicHook extends CommonSwitchFunctionHook {
 
     public static final FlashPicHook INSTANCE = new FlashPicHook();
+
     private Field MsgRecord_msgtype = null;
     private Method MsgRecord_getExtInfoFromExtStr = null;
     private Field fBaseChatItemLayout = null;
     private Method setTailMessage = null;
+
+    private String sn_ItemBuilderFactory = null;
+    private String sn_BasePicDownloadProcessor = null;
+    private String[] snarray_CheckStackClasses = null;
 
     private FlashPicHook() {
         super(new DexKitTarget[]{
@@ -73,21 +78,43 @@ public class FlashPicHook extends CommonSwitchFunctionHook {
         });
     }
 
+    private static final String KEY = "FlashPicHook.identity";
+
+    private static final class Identity {
+
+        final long msgId;
+        final int chatType;
+        final String peerUid;
+
+        Identity(MsgRecord record) {
+            this.msgId = record.getMsgId();
+            this.chatType = record.getChatType();
+            this.peerUid = record.getPeerUid();
+        }
+    }
+
+    public static void NT_remember(MsgRecord record) {
+        XposedHelpers.setAdditionalInstanceField(record, KEY, new Identity(record));
+    }
+
+    public boolean NT_isMarked(MsgRecord record) {
+        Object raw = XposedHelpers.getAdditionalInstanceField(record, KEY);
+        if (!(raw instanceof Identity)) {
+            return false;
+        }
+        Identity identity = (Identity) raw;
+        return identity.msgId == record.getMsgId() && identity.chatType == record.getChatType() && Objects.equals(identity.peerUid, record.getPeerUid());
+    }
+
     public boolean isFlashPic(Object msgRecord) {
         try {
-            int msgtype = MsgRecord_msgtype.getInt(msgRecord);
-            return (msgtype == -2000 || msgtype == -2006)
-                    && !TextUtils.isEmpty(
-                    (String) MsgRecord_getExtInfoFromExtStr.invoke(msgRecord, "commen_flash_pic"));
+            int msgType = MsgRecord_msgtype.getInt(msgRecord);
+            return (msgType == -2000 || msgType == -2006) && !TextUtils.isEmpty((String) MsgRecord_getExtInfoFromExtStr.invoke(msgRecord, "commen_flash_pic"));
         } catch (Exception e) {
             INSTANCE.traceError(e);
             return false;
         }
     }
-
-    private String sn_ItemBuilderFactory = null;
-    private String sn_BasePicDownloadProcessor = null;
-    private String[] snarray_CheckStackClasses = null;
 
     @Override
     public boolean initOnce() throws Exception {
@@ -99,6 +126,7 @@ public class FlashPicHook extends CommonSwitchFunctionHook {
                     MsgRecord msgRecord = (MsgRecord) param.getResult();
                     int subMsgType = msgRecord.getSubMsgType();
                     if ((subMsgType & 8192) != 0) {
+                        NT_remember(msgRecord);
                         FieldUtils.setField(msgRecord, "subMsgType", subMsgType & ~8192);
                     }
                 });
@@ -106,6 +134,7 @@ public class FlashPicHook extends CommonSwitchFunctionHook {
                 HookUtils.hookAfterIfEnabled(this, MsgRecord.class.getDeclaredMethod("getSubMsgType"), param -> {
                     int subMsgType = (int) param.getResult();
                     if ((subMsgType & 8192) != 0) {
+                        NT_remember((MsgRecord) param.thisObject);
                         param.setResult(subMsgType & ~8192);
                     }
                 });
