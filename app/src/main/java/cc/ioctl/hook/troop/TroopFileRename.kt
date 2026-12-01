@@ -74,7 +74,7 @@ object TroopFileRename : PluginDelayableHook("ketal_TroopFileRename"), View.OnCl
         val builder = ("com.tencent.mobileqq.troop.widget.$builderClzName").findClass(classLoader)
         builder.declaredMethods.find {
             val args = it.parameterTypes
-            it.returnType == Void.TYPE && args[1].equals(View::class.java)
+            it.returnType == Void.TYPE && args.size >= 3 && args[1].equals(View::class.java)
         }?.hookBefore(this) {
             val ctx = it.args[0]
             val obj = it.args[2] as Array<*>
