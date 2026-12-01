@@ -78,6 +78,7 @@ object SortAtPanel : CommonSwitchFunctionHook(
             val troopUin = getTroopUin(sessionInfo)
             check(troopUin != null) { "troopUin is null" }
             val troopInfo = TroopInfo(troopUin)
+            val troopAdmin = troopInfo.troopAdmin.orEmpty()
             val list = it.args[0].getObjectByTypeAs<MutableList<Any>>(MutableList::class.java)
             val isAdmin = "0" == getMemberUin(list[0])
             val admin = mutableListOf<Any>()
@@ -85,7 +86,7 @@ object SortAtPanel : CommonSwitchFunctionHook(
                 when (getMemberUin(member)) {
                     "0" -> return@forEach
                     troopInfo.troopOwnerUin -> admin.add(0, member)
-                    in troopInfo.troopAdmin!! -> admin.add(member)
+                    in troopAdmin -> admin.add(member)
                 }
             }
             list.removeAll(admin.toSet())
