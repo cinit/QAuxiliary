@@ -29,8 +29,11 @@ import android.widget.TextView
 import cc.hicore.QApp.QAppUtils
 import cc.ioctl.util.Reflex
 import cc.ioctl.util.afterHookIfEnabled
+import com.tencent.mobileqq.qroute.QRoute
+import com.tencent.mobileqq.qroute.QRouteApi
 import com.xiaoniu.dispatcher.ComponentType
 import com.xiaoniu.dispatcher.OnMenuBuilder
+import com.xiaoniu.util.ContextUtils
 import io.github.qauxv.R
 import io.github.qauxv.base.annotation.FunctionHookEntry
 import io.github.qauxv.base.annotation.UiItemAgentEntry
@@ -110,7 +113,8 @@ object TranslateTextMsg : CommonSwitchFunctionHook(), OnMenuBuilder {
             isHook = true
             val _TranslateResult = "com.tencent.mobileqq.ocr.data.TranslateResult".clazz!!
             val _C88380b = "com.tencent.mobileqq.ocr.b".clazz!!
-            XposedHelpers.findAndHookMethod(_C88380b, "c", Boolean::class.java, Int::class.java, _TranslateResult,
+            XposedHelpers.findAndHookMethod(
+                _C88380b, "c", Boolean::class.java, Int::class.java, _TranslateResult,
                 afterHookIfEnabled {
                     val translateResult = it.args[2]
                     val dstContent = XposedHelpers.findMethodExactIfExists(_TranslateResult, "f")
@@ -148,8 +152,20 @@ object TranslateTextMsg : CommonSwitchFunctionHook(), OnMenuBuilder {
     override fun onGetMenuNt(msg: Any, componentType: String, param: XC_MethodHook.MethodHookParam) {
         if (!isEnabled) return
         val item = CustomMenu.createItemIconNt(msg, "翻译文本", R.drawable.ic_item_translate_72dp, R.id.item_translate) {
-            //TODO: 待开发
-            Toasts.show("快了快了, 已经新建文件夹了!")
+            val ctx = ContextUtils.getCurrentActivity()
+            try {
+                val messages = QRoute.api(Initiator.loadClass("com.tencent.qqnt.aio.msg.api.IAIOMsgItemApi").asSubclass(QRouteApi::class.java))
+                val text = XposedHelpers.callMethod(messages, "getTranslateText", msg) as? String
+                if (text.isNullOrBlank()) {
+                    Toasts.info(ctx, "没有可翻译文本")
+                    return@createItemIconNt
+                }
+                val translator = QRoute.api(Initiator.loadClass("com.tencent.qqnt.aio.translate.api.IAIOTranslateApi").asSubclass(QRouteApi::class.java))
+                XposedHelpers.callMethod(translator, "openTranslatePage", ctx, text)
+            } catch (e: Throwable) {
+                traceError(e)
+                Toasts.error(ctx, "打开翻译失败")
+            }
         }
         param.result = (param.result as List<*>) + item
     }
