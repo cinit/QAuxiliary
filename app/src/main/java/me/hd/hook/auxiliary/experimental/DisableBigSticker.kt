@@ -31,9 +31,11 @@ import io.github.qauxv.hook.CommonSwitchFunctionHook
 import io.github.qauxv.util.QQVersion
 import io.github.qauxv.util.requireMinQQVersion
 import me.hd.util.hookAfterIfEnabled
+import me.hd.util.hookBeforeIfEnabled
 import me.hd.util.name
 import me.hd.util.parameterCount
 import me.hd.util.parameters
+import me.hd.util.returnType
 import me.hd.util.singleMethod
 import me.hd.util.toHostClass
 
@@ -56,6 +58,15 @@ object DisableBigSticker : CommonSwitchFunctionHook() {
 
     override fun initOnce(): Boolean {
         if (requireMinQQVersion(QQVersion.QQ_9_0_15)) {
+            "com.tencent.mobileqq.aio.utils.MixMsgUtils".toHostClass()
+                .singleMethod {
+                    returnType("com.tencent.mobileqq.aio.msg.AIOMsgItem".toHostClass()) &&
+                        parameters(MsgRecord::class.java, Boolean::class.java)
+                }.hookBeforeIfEnabled(this) { param ->
+                    val msgRecord = param.args[0] as MsgRecord
+                    val msgElements = msgRecord.elements
+                    changeFace(msgElements)
+                }
             "com.tencent.mobileqq.aio.msg.AIOMsgItem".toHostClass()
                 .singleMethod {
                     name("getMsgRecord") &&
