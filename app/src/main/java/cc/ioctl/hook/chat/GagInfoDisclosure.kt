@@ -125,12 +125,37 @@ object GagInfoDisclosure : CommonSwitchFunctionHook(
         }
     }
 
+    @Volatile
+    private var cachedMsgInfoField: java.lang.reflect.Field? = null
+
+    private fun findMsgInfoFromThis(obj: Any?): Any? {
+        if (obj == null) return null
+        cachedMsgInfoField?.let { f ->
+            if (f.declaringClass.isInstance(obj)) {
+                return runCatching { f.get(obj) }.getOrNull()
+            }
+        }
+        var c: Class<*>? = obj.javaClass
+        while (c != null) {
+            val f = c.declaredFields.firstOrNull { it.type.name == "OnlinePushPack.MsgInfo" }
+            if (f != null) {
+                f.isAccessible = true
+                cachedMsgInfoField = f
+                return runCatching { f.get(obj) }.getOrNull()
+            }
+            c = c.superclass
+        }
+        return null
+    }
+
     override fun initOnce(): Boolean {
         if (requireMinQQVersion(QQVersion.QQ_9_0_73) || requireMinTimVersion(TIMVersion.TIM_4_0_95_BETA)) {
             hookAfterIfEnabled(DexKit.requireMethodFromCache(Hd_GagInfoDisclosure_Method)) { param ->
-                val msgInfo = param.args[1]
+                val msgInfo = param.args.getOrNull(1)
+                    ?: findMsgInfoFromThis(param.thisObject)
+                    ?: return@hookAfterIfEnabled
                 val vMsg = msgInfo.get("vMsg") as ByteArray? ?: return@hookAfterIfEnabled
-                if (vMsg[4].toInt() == 12) {
+                if (vMsg.size >= 24 && vMsg[4].toInt() == 12) {
                     val selfUin = AppRuntimeHelper.getAccount()
                     val troopUin = getLongData(vMsg, 0).toString()
                     val opUinTmp = getLongData(vMsg, 6)
