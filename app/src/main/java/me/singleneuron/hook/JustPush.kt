@@ -39,6 +39,7 @@ import io.github.qauxv.base.annotation.FunctionHookEntry
 import io.github.qauxv.base.annotation.UiItemAgentEntry
 import io.github.qauxv.dsl.FunctionEntryRouter
 import io.github.qauxv.hook.CommonSwitchFunctionHook
+import io.github.qauxv.util.Initiator
 import io.github.qauxv.util.SyncUtils
 import io.github.qauxv.util.hostInfo
 import xyz.nextalone.util.clazz
@@ -142,7 +143,10 @@ object JustPush : CommonSwitchFunctionHook(targetProc = SyncUtils.PROC_ANY) {
     }
 
     private fun hookServices() {
-        XposedHelpers.findAndHookMethod("com.tencent.mobileqq.qfix.QFixApplication".clazz, "onCreate", object : XC_MethodReplacement() {
+        val qFixApplication = Initiator.load("com.tencent.mobileqq.app.qfix.QFixApplication")
+            ?: Initiator.load("com.tencent.mobileqq.qfix.QFixApplication")
+            ?: throw ClassNotFoundException("QFixApplication not found")
+        XposedHelpers.findAndHookMethod(qFixApplication, "onCreate", object : XC_MethodReplacement() {
             @SuppressLint("UnspecifiedRegisterReceiverFlag")
             @Throws(Throwable::class)
             override fun replaceHookedMethod(param: MethodHookParam): Any? {
