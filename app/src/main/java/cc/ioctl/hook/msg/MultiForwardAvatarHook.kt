@@ -86,12 +86,12 @@ object MultiForwardAvatarHook : CommonSwitchFunctionHook(arrayOf(CAIOUtils, Mult
 
 
     override val isNeedFind: Boolean
-        get() = QAppUtils.isQQnt() && Multiforward_Avatar_setListener_NT.descCache == null
+        get() = QAppUtils.isQQnt() && DexKit.isRunDexDeobfuscationRequired(Multiforward_Avatar_setListener_NT)
 
     override fun doFind(): Boolean {
         getCurrentBackend().use { backend ->
             val dexKit = backend.getDexKitBridge()
-            val m = dexKit.findMethod {
+            var m = dexKit.findMethod {
                 matcher {
                     declaredClass = "com.tencent.mobileqq.aio.msglist.holder.component.avatar.AIOAvatarContentComponent"
                     returnType = "void"
@@ -101,7 +101,23 @@ object MultiForwardAvatarHook : CommonSwitchFunctionHook(arrayOf(CAIOUtils, Mult
                     }
                 }
             }
-            if (m.size != 1) return false
+            if (m.size != 1) {
+                // QQ 9.3.90+: setOnClickListener was inlined into bindViewAndData, while the 0-arg
+                // touch/multi-forward listener setup method (called right after) logs "set Listener msgId "
+                m = dexKit.findMethod {
+                    matcher {
+                        declaredClass = "com.tencent.mobileqq.aio.msglist.holder.component.avatar.AIOAvatarContentComponent"
+                        returnType = "void"
+                        paramTypes(*arrayOf<Class<*>>())
+                        usingStrings("set Listener msgId ", " isMultiForward ")
+                    }
+                }
+            }
+            if (m.size != 1) {
+                Log.e("${m.size} candidates found for ${nameOf(Multiforward_Avatar_setListener_NT)}, save NO_SUCH_METHOD.")
+                Multiforward_Avatar_setListener_NT.descCache = DexKit.NO_SUCH_METHOD.toString()
+                return false
+            }
             Log.d("save id: " + nameOf(Multiforward_Avatar_setListener_NT) + ",method: " + m.first().descriptor)
             Multiforward_Avatar_setListener_NT.descCache = m.first().descriptor
             return true
@@ -144,23 +160,35 @@ object MultiForwardAvatarHook : CommonSwitchFunctionHook(arrayOf(CAIOUtils, Mult
     public override fun initOnce(): Boolean {
         if (requireMinQQVersion(QQVersion.QQ_8_9_63_BETA_11345)) {
             val clz = Initiator.loadClass("com.tencent.mobileqq.aio.msglist.holder.component.avatar.AIOAvatarContentComponent")
-            // 设置头像点击和长按事件的方法
-            DexKit.requireMethodFromCache(Multiforward_Avatar_setListener_NT).hookBefore { param ->
-                var layout: RelativeLayout?
-                clz.declaredFields.single {//Lazy avatarContainer
+            val avatarContainerGetter = clz.declaredMethods.firstOrNull {
+                it.parameterCount == 0 && it.returnType.name == "com.tencent.mobileqq.aio.widget.AvatarContainer"
+            }?.apply { isAccessible = true }
+            val legacyLazyField = if (avatarContainerGetter == null) {
+                clz.declaredFields.firstOrNull {
                     it.name == when {
                         requireMinQQVersion(QQVersion.QQ_9_1_70) -> "h"
                         requireMinQQVersion(QQVersion.QQ_9_1_50) -> "i"
                         requireMinQQVersion(QQVersion.QQ_9_0_90) -> "h"
                         requireMinQQVersion(QQVersion.QQ_9_0_65) -> "i"
                         else -> "h"
+                    } && it.type.name == "kotlin.Lazy"
+                }?.apply { isAccessible = true }
+            } else null
+            // 设置头像点击和长按事件的方法
+            DexKit.requireMethodFromCache(Multiforward_Avatar_setListener_NT).hookBefore { param ->
+                val layout: RelativeLayout? = when {
+                    avatarContainerGetter != null -> avatarContainerGetter.invoke(param.thisObject) as? RelativeLayout
+                    legacyLazyField != null -> (legacyLazyField.get(param.thisObject))?.invoke("getValue") as? RelativeLayout
+                    else -> clz.declaredFields.firstNotNullOfOrNull { f ->
+                        if (f.type.name == "kotlin.Lazy") {
+                            f.isAccessible = true
+                            (f.get(param.thisObject)?.invoke("getValue")) as? RelativeLayout
+                        } else null
                     }
-                }.let {
-                    it.isAccessible = true  //Lazy
-                    layout = (it.get(param.thisObject))!!.invoke("getValue") as RelativeLayout
                 }
-                if (layout!!.context.javaClass.name == "com.tencent.mobileqq.activity.MultiForwardActivity") {
-                    layout!!.setOnClickListener {
+                if (layout != null && layout.context.javaClass.name == "com.tencent.mobileqq.activity.MultiForwardActivity") {
+                    layout.setOnTouchListener(null)
+                    layout.setOnClickListener {
                         clz.declaredFields.single {
                             it.type.name == "com.tencent.mobileqq.aio.msg.AIOMsgItem"
                         }.let {
@@ -169,10 +197,10 @@ object MultiForwardAvatarHook : CommonSwitchFunctionHook(arrayOf(CAIOUtils, Mult
                                 (it.get(param.thisObject)!!.invoke("getMsgRecord")!! as MsgRecord).let {
                                     val senderUin = it.senderUin   //对方QQ
                                     val troopUin = if (it.chatType == ChatTypeConstants.GROUP) it.peerUin else null
-                                    createAndShowDialogCommon(layout!!.context, it, senderUin, troopUin)
+                                    createAndShowDialogCommon(layout.context, it, senderUin, troopUin)
                                 }
                             } catch (e: Exception) {
-                                FaultyDialog.show(layout!!.context, e)
+                                FaultyDialog.show(layout.context, e)
                             }
                         }
                     }

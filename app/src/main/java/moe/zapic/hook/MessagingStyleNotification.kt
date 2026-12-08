@@ -98,6 +98,7 @@ object MessagingStyleNotification : CommonConfigFunctionHook(targetProc = SyncUt
     }
 
     private val notificationInfoMap = WeakHashMap<Any, Pair<Any, Intent>>()
+    private val currentNotificationInfo = ThreadLocal<Pair<Any, Intent>?>()
 
     private val historyMessage: HashMap<String, MessagingStyle> = HashMap()
     val avatarHelper = QQAvatarHelper()
@@ -157,8 +158,8 @@ object MessagingStyleNotification : CommonConfigFunctionHook(targetProc = SyncUt
                 ) to 1
             }.getOrThrow()
 
-        lateinit var buildNotification: Method
-        lateinit var recentInfoBuilder: Method
+        var buildNotification: Method? = null
+        var recentInfoBuilder: Method? = null
         cNotificationFacade.declaredMethods.forEach {
             if (it.paramCount < 3 || it.parameterTypes[0] != cAppRuntime) return@forEach
             if (it.paramCount == 3 && it.parameterTypes[2] == cCommonInfo ||
@@ -174,25 +175,85 @@ object MessagingStyleNotification : CommonConfigFunctionHook(targetProc = SyncUt
 
         val context = hostInfo.application
 
-        // 获取消息详细信息 使用WeakMap存储(K/V:简单信息->详细信息)
-        hookAfterIfEnabled(recentInfoBuilder) { param ->
-            val si = param.args[1]
-            val it = param.result.get(Intent::class.java) ?: return@hookAfterIfEnabled
-            notificationInfoMap[param.result] = Pair(si, it)
-        }
+        if (buildNotification != null && recentInfoBuilder != null) {
+            // 获取消息详细信息 使用WeakMap存储(K/V:简单信息->详细信息)
+            hookAfterIfEnabled(recentInfoBuilder!!) { param ->
+                val si = param.args[1]
+                val it = param.result.get(Intent::class.java) ?: return@hookAfterIfEnabled
+                notificationInfoMap[param.result] = Pair(si, it)
+            }
 
-        // 构建通知前获取(K/V:contentIntent->详细信息)
-        hookBeforeIfEnabled(buildNotification) { param ->
-            val el = param.args[1] as Any
-            val pt = el.get(PendingIntent::class.java) ?: return@hookBeforeIfEnabled
-            notificationInfoMap[pt] = notificationInfoMap[el]
-            notificationInfoMap.remove(el)
+            // 构建通知前获取(K/V:contentIntent->详细信息)
+            hookBeforeIfEnabled(buildNotification!!) { param ->
+                val el = param.args[1] as Any
+                val pt = el.get(PendingIntent::class.java) ?: return@hookBeforeIfEnabled
+                notificationInfoMap[pt] = notificationInfoMap[el]
+                notificationInfoMap.remove(el)
+            }
+        } else {
+            // QQ 9.3.90+: NotificationFacade delegates element building to NotificationElementBuilder / MsgNotificationElementBuilder
+            val cElementBuilder = "com.tencent.qqnt.notification.struct.NotificationElementBuilder".clazz
+            if (cElementBuilder != null) {
+                val recentField = cElementBuilder.declaredFields.firstOrNull { it.type == cRecentInfo }?.apply { isAccessible = true }
+                val buildMethod = cElementBuilder.declaredMethods.firstOrNull {
+                    it.paramCount == 0 && it.returnType.name.startsWith("com.tencent.qqnt.notification.struct.")
+                }
+                if (recentField != null && buildMethod != null) {
+                    hookAfterIfEnabled(buildMethod) { param ->
+                        val si = recentField.get(param.thisObject) ?: return@hookAfterIfEnabled
+                        val el = param.result ?: return@hookAfterIfEnabled
+                        val intent = el.get(Intent::class.java) ?: return@hookAfterIfEnabled
+                        val pair = Pair(si, intent)
+                        currentNotificationInfo.set(pair)
+                        val pt = el.get(PendingIntent::class.java)
+                        if (pt != null) {
+                            notificationInfoMap[pt] = pair
+                        }
+                    }
+                }
+            }
+            val cMsgElementBuilder = "com.tencent.qqnt.notification.struct.MsgNotificationElementBuilder".clazz
+            val cMsgNotifyItem = "com.tencent.qqnt.kernel.nativeinterface.MsgNotifyItem".clazz
+            val cNotifUtilD = "com.tencent.qqnt.notification.util.d".clazz
+            if (cMsgElementBuilder != null && cMsgNotifyItem != null && cNotifUtilD != null) {
+                val msgItemField = cMsgElementBuilder.declaredFields.firstOrNull { it.type == cMsgNotifyItem }?.apply { isAccessible = true }
+                val buildMethod = cMsgElementBuilder.declaredMethods.firstOrNull {
+                    it.paramCount == 0 && it.returnType.name.startsWith("com.tencent.qqnt.notification.struct.")
+                }
+                val convertMethod = cNotifUtilD.declaredMethods.firstOrNull {
+                    it.paramCount == 1 && it.parameterTypes[0] == cMsgNotifyItem && it.returnType == cRecentInfo
+                }?.apply { isAccessible = true }
+                val utilInstance = cNotifUtilD.declaredFields.firstOrNull { it.type == cNotifUtilD }?.apply { isAccessible = true }?.get(null)
+                if (msgItemField != null && buildMethod != null && convertMethod != null && utilInstance != null) {
+                    hookAfterIfEnabled(buildMethod) { param ->
+                        val msgItem = msgItemField.get(param.thisObject) ?: return@hookAfterIfEnabled
+                        val si = runCatching { convertMethod.invoke(utilInstance, msgItem) }.getOrNull() ?: return@hookAfterIfEnabled
+                        val el = param.result ?: return@hookAfterIfEnabled
+                        val intent = el.get(Intent::class.java) ?: return@hookAfterIfEnabled
+                        val pair = Pair(si, intent)
+                        currentNotificationInfo.set(pair)
+                        val pt = el.get(PendingIntent::class.java)
+                        if (pt != null) {
+                            notificationInfoMap[pt] = pair
+                        }
+                    }
+                }
+            }
+            // Clear ThreadLocal after NotificationFacade show-banner methods return
+            cNotificationFacade.declaredMethods.filter {
+                it.paramCount >= 5 && it.parameterTypes[0] == cNotificationFacade && it.parameterTypes[1] == cAppRuntime
+            }.forEach { showMethod ->
+                hookAfterIfEnabled(showMethod) {
+                    currentNotificationInfo.remove()
+                }
+            }
         }
         hookBeforeIfEnabled(postNotification) { param ->
             val oldNotification = param.args[postNotificationIndex] as Notification
-            val pair = notificationInfoMap[oldNotification.contentIntent] ?: return@hookBeforeIfEnabled
+            val pair = notificationInfoMap.remove(oldNotification.contentIntent)
+                ?: currentNotificationInfo.get()?.also { currentNotificationInfo.remove() }
+                ?: return@hookBeforeIfEnabled
             val info = QQRecentContactInfo(pair.first)
-            notificationInfoMap.remove(oldNotification.contentIntent)
             if (info.chatType == 1 || info.chatType == 2) {
                 val content =
                     info.abstractContent?.joinToString(separator = "") { it.get("content", String::class.java) ?: "[未解析消息]" } ?: return@hookBeforeIfEnabled
