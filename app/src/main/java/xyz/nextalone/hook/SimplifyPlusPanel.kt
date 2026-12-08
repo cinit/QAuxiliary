@@ -92,7 +92,13 @@ object SimplifyPlusPanel : MultiItemDelayableHook("na_simplify_plus_panel_multi"
         "打卡",
 
         "元梦组队",
-        "短视频"
+        "短视频",
+
+        // QQ 9.3.90 改了以下条目的显示文案，新旧写法都放进来，避免漏过滤
+        "照片",
+        "屏幕分享",
+        "群收款",
+        "AA收款"
     )
     override val defaultItems = setOf<String>()
 
@@ -121,8 +127,25 @@ object SimplifyPlusPanel : MultiItemDelayableHook("na_simplify_plus_panel_multi"
                 }
             }
         }
+        // QQ 9.3.90 移除了 PlusPanelViewBinder / activity.aio.PlusPanel /
+        // qqnt.pluspanel.adapter.PanelAdapter。现在面板列表改由
+        // qqnt.pluspanel.adapter.c 承载，它是个 PagerAdapter，
+        // 其 setter 按引用保存 ArrayList（不做防御性拷贝），
+        // 再通过 getCount()/instantiateItem() 分页，
+        // 因此在这里过滤即可覆盖所有页。
+        // 条目类型是 qqnt.pluspanel.data.a，显示文案在字段 d，
+        // 正好命中下面回调的第三层回退。
         val kPlusPanelViewBinder: Class<*>? = Initiator.load("com/tencent/mobileqq/activity/aio/pluspanel/PlusPanelViewBinder")
-        if (kPlusPanelViewBinder != null) {
+        val kPlusPanelAdapter: Class<*>? = if (kPlusPanelViewBinder == null)
+            Initiator.load("com/tencent/qqnt/pluspanel/adapter/c") else null
+        val kPlusPanelAdapterSetList: Method? = kPlusPanelAdapter?.declaredMethods?.singleOrNull {
+            it.returnType == Void.TYPE &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == ArrayList::class.java
+        }
+        if (kPlusPanelAdapterSetList != null) {
+            kPlusPanelAdapterSetList.hookBefore(this, callback)
+        } else if (kPlusPanelViewBinder != null) {
             // assert QQ.version >= QQVersion.QQ_8_5.0
             val methods = kPlusPanelViewBinder.declaredMethods
             val targetMethods = Array<Method?>(2) { null }
