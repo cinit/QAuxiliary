@@ -58,6 +58,7 @@ import io.github.qauxv.util.xpcompat.XposedBridge
 import xyz.nextalone.base.MultiItemDelayableHook
 import xyz.nextalone.util.*
 import java.lang.reflect.Array
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.SortedMap
 import io.github.qauxv.util.PlayQQVersion
@@ -168,95 +169,142 @@ object SimplifyQQSettingMe :
     @Throws(Exception::class)
     override fun initOnce() = throwOrTrue {
 
-        val kQQSettingMeView = Initiator.loadClass(
+        // QQ 9.3.90 把侧滑栏重写成了 MVVM v3 架构：
+        // QQSettingMeView / activity.QQSettingMeView / activity.QQSettingMe 全部消失，
+        // 因此原先的 loadClass() 抛出 ClassNotFoundException，整个 hook 装不上。
+        // v3 的菜单是一个 RecyclerView，由 com.tencent.mobileqq.adapter.t
+        // （AsyncListDifferDelegationAdapter）驱动，
+        // 其 setItems(List) 是所有可见条目的唯一入口，改为过滤这个列表。
+        // 旧版本的分支全部保留作为回退。
+        val kLegacyQQSettingMeView = Initiator.load(
             if (requireMinQQVersion(QQVersion.QQ_8_9_90)) "com.tencent.mobileqq.QQSettingMeView"
             else if (requireMinQQVersion(QQVersion.QQ_8_9_25)) "com.tencent.mobileqq.activity.QQSettingMeView"
             else "com.tencent.mobileqq.activity.QQSettingMe"
         )
-        XposedBridge.hookAllConstructors(kQQSettingMeView, HookUtils.afterIfEnabled(this) { param ->
-            //中间部分(QQ会员 我的钱包等)
-            val midContentName = ConfigTable.getConfig<String>(MidContentName)
-            val midContentListLayout = if (requireMinQQVersion(QQ_9_0_85)) {
-                param.thisObject::class.java.declaredFields.firstOrNull {
-                    it.modifiers and (Modifier.STATIC or Modifier.FINAL or Modifier.PRIVATE) == Modifier.PRIVATE
-                        && it.type == LinearLayout::class.java
-                }?.let {
-                    it.isAccessible = true
-                    it.get(param.thisObject) as LinearLayout?
+        val kQQSettingMeAdapter = if (kLegacyQQSettingMeView == null)
+            Initiator.load("com/tencent/mobileqq/adapter/t") else null
+        val kQQSettingMeView = kLegacyQQSettingMeView
+        if (kQQSettingMeAdapter != null) {
+            // setItems(List) 声明在 AsyncListDifferDelegationAdapter（父类）上，
+            // 因此需要沿继承链向上找到那个单参 List 重载。
+            var setItems: Method? = null
+            var k: Class<*>? = kQQSettingMeAdapter
+            while (k != null && setItems == null) {
+                setItems = k.declaredMethods.firstOrNull {
+                    it.name == "setItems" && it.parameterTypes.size == 1 &&
+                            it.parameterTypes[0] == java.util.List::class.java
                 }
-            } else if (requireMinQQVersion(QQ_8_6_5)) {
-                param.thisObject.get(midContentName, LinearLayout::class.java)
-            } else {
-                param.thisObject.get(midContentName, View::class.java) as LinearLayout
+                k = k.superclass
             }
-            val midRemovedList: MutableList<Int> = mutableListOf()
-            midContentListLayout?.forEach {
-                val child = it as LinearLayout
-                val tv = (if (child.size == 1) {
-                    (child[0] as LinearLayout)[1]
-                } else if (requireMinQQVersion(QQ_9_0_20) && child.size > 2) {
-                    child[2]
-                } else {
-                    child[1]
-                }) as TextView
-                val text = tv.text.toString()
-                if (stringHit(text)) {
-                    midRemovedList.add(midContentListLayout.indexOfChild(child))
-                }
-            }
-            midRemovedList.sorted().forEachIndexed { index, i ->
-                if (requireMinQQVersion(QQ_8_8_11)) {
-                    midContentListLayout?.removeViewAt(i - index)
-                } else {
-                    midContentListLayout?.getChildAt(i)?.hide()
-                }
-            }
-            //底端部分 设置 夜间模式 达人 等
-            val vg = param.args.last()
-            val id = "${hostInfo.packageName}.R\$id".clazz?.getStaticObjectOrNull("drawer_bottom_container")
-            val underSettingsLayout = if (id is Int && vg is ViewGroup) {
-                vg.findViewById(id)
-            } else if (requireMinQQVersion(QQ_8_6_5)) {
-                val parent = midContentListLayout?.parent?.parent as ViewGroup?
-                var ret: LinearLayout? = null
-                parent?.forEach {
-                    if (it is LinearLayout && it[0] is LinearLayout) {
-                        ret = it
+            setItems?.hookBefore(this) { param ->
+                // setItems() 在共享基类上，QQ 里其它 adapter 也会用到，
+                // 所以只处理侧滑栏自己的 adapter 实例，避免误伤。
+                if (param.thisObject?.javaClass?.name != "com.tencent.mobileqq.adapter.t") return@hookBefore
+                val list = param.args[0] as? MutableList<*> ?: return@hookBefore
+                val iterator = list.listIterator()
+                while (iterator.hasNext()) {
+                    val item = iterator.next() ?: continue
+                    val title = try {
+                        // adapter.u.a() -> QQSettingMeBizBean；r() -> QQSettingMeBizBean$b；
+                        // 其公开字段 a 存放显示标题。
+                        val bean = item.javaClass.getMethod("a").invoke(item)
+                        val inner = bean.javaClass.getMethod("r").invoke(bean)
+                        (inner.javaClass.getField("a").get(inner) as CharSequence?)?.toString()
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    if (title != null && stringHit(title)) {
+                        iterator.remove()
                     }
                 }
-                ret
-            } else {
-                val underSettingsName = if (requireMinQQVersion(QQ_8_6_0)) "l" else "h"
-                param.thisObject.get(underSettingsName, View::class.java) as? LinearLayout
             }
-            val correctUSLayout: LinearLayout? =
-                if (requireMinQQVersion(QQ_8_9_23)) {
-                    (underSettingsLayout as LinearLayout?)?.get(0) as LinearLayout?
+        }
+        if (kQQSettingMeView != null) {
+            XposedBridge.hookAllConstructors(kQQSettingMeView, HookUtils.afterIfEnabled(this) { param ->
+                //中间部分(QQ会员 我的钱包等)
+                val midContentName = ConfigTable.getConfig<String>(MidContentName)
+                val midContentListLayout = if (requireMinQQVersion(QQ_9_0_85)) {
+                    param.thisObject::class.java.declaredFields.firstOrNull {
+                        it.modifiers and (Modifier.STATIC or Modifier.FINAL or Modifier.PRIVATE) == Modifier.PRIVATE
+                            && it.type == LinearLayout::class.java
+                    }?.let {
+                        it.isAccessible = true
+                        it.get(param.thisObject) as LinearLayout?
+                    }
+                } else if (requireMinQQVersion(QQ_8_6_5)) {
+                    param.thisObject.get(midContentName, LinearLayout::class.java)
                 } else {
-                    underSettingsLayout
+                    param.thisObject.get(midContentName, View::class.java) as LinearLayout
                 }
-            correctUSLayout?.forEachIndexed { i, v ->
-                val tv = (v as LinearLayout)[1] as TextView
-                val text = tv.text
-                if (stringHit(text.toString()) || i == 3 && activeItems.contains("当前温度")) {
-                    v.setViewZeroSize()
-                }
-            }
-        })
-
-        XposedBridge.hookAllMethods(ViewTreeObserver::class.java, "dispatchOnGlobalLayout", object : XC_MethodReplacement() {
-            override fun replaceHookedMethod(param: MethodHookParam) {
-                try {
-                    XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args)
-                } catch (e: Exception) {
-                    if (e.stackTraceToString().contains("QQSettingMe")) {
-                        Log.d("SimplifyQQSettingMe: have prevented crash")
+                val midRemovedList: MutableList<Int> = mutableListOf()
+                midContentListLayout?.forEach {
+                    val child = it as LinearLayout
+                    val tv = (if (child.size == 1) {
+                        (child[0] as LinearLayout)[1]
+                    } else if (requireMinQQVersion(QQ_9_0_20) && child.size > 2) {
+                        child[2]
                     } else {
-                        throw e
+                        child[1]
+                    }) as TextView
+                    val text = tv.text.toString()
+                    if (stringHit(text)) {
+                        midRemovedList.add(midContentListLayout.indexOfChild(child))
                     }
                 }
-            }
-        })
+                midRemovedList.sorted().forEachIndexed { index, i ->
+                    if (requireMinQQVersion(QQ_8_8_11)) {
+                        midContentListLayout?.removeViewAt(i - index)
+                    } else {
+                        midContentListLayout?.getChildAt(i)?.hide()
+                    }
+                }
+                //底端部分 设置 夜间模式 达人 等
+                val vg = param.args.last()
+                val id = "${hostInfo.packageName}.R\$id".clazz?.getStaticObjectOrNull("drawer_bottom_container")
+                val underSettingsLayout = if (id is Int && vg is ViewGroup) {
+                    vg.findViewById(id)
+                } else if (requireMinQQVersion(QQ_8_6_5)) {
+                    val parent = midContentListLayout?.parent?.parent as ViewGroup?
+                    var ret: LinearLayout? = null
+                    parent?.forEach {
+                        if (it is LinearLayout && it[0] is LinearLayout) {
+                            ret = it
+                        }
+                    }
+                    ret
+                } else {
+                    val underSettingsName = if (requireMinQQVersion(QQ_8_6_0)) "l" else "h"
+                    param.thisObject.get(underSettingsName, View::class.java) as? LinearLayout
+                }
+                val correctUSLayout: LinearLayout? =
+                    if (requireMinQQVersion(QQ_8_9_23)) {
+                        (underSettingsLayout as LinearLayout?)?.get(0) as LinearLayout?
+                    } else {
+                        underSettingsLayout
+                    }
+                correctUSLayout?.forEachIndexed { i, v ->
+                    val tv = (v as LinearLayout)[1] as TextView
+                    val text = tv.text
+                    if (stringHit(text.toString()) || i == 3 && activeItems.contains("当前温度")) {
+                        v.setViewZeroSize()
+                    }
+                }
+            })
+
+            XposedBridge.hookAllMethods(ViewTreeObserver::class.java, "dispatchOnGlobalLayout", object : XC_MethodReplacement() {
+                override fun replaceHookedMethod(param: MethodHookParam) {
+                    try {
+                        XposedBridge.invokeOriginalMethod(param.method, param.thisObject, param.args)
+                    } catch (e: Exception) {
+                        if (e.stackTraceToString().contains("QQSettingMe")) {
+                            Log.d("SimplifyQQSettingMe: have prevented crash")
+                        } else {
+                            throw e
+                        }
+                    }
+                }
+            })
+        }
 
         // for NT QQ 8.9.68.11450
         val clazz = Initiator.load(
@@ -266,10 +314,15 @@ object SimplifyQQSettingMe :
         )
 
         // 转化为View之前删除数据
-        if (requireMinQQVersion(QQVersion.QQ_8_9_90)) {
+        // QQ 9.3.90: 旧的配置类已不在 dex 中，原先 requireClassFromCache() 会抛异常，
+        // 导致 initOnce() 中断。改用 loadClassFromCache()，取不到时返回 null 而不是抛异常；
+        // 上面的 v3 adapter hook 已经能处理可见列表，所以这里取不到就跳过。
+        val kSettingMeConfig = if (requireMinQQVersion(QQVersion.QQ_8_9_90))
+            DexKit.loadClassFromCache(QQ_SETTING_ME_CONFIG_CLASS) else null
+        if (kSettingMeConfig != null) {
             val m =
-                DexKit.requireClassFromCache(QQ_SETTING_ME_CONFIG_CLASS).declaredMethods.first { it.isPublic && it.returnType.name.contains("QQSettingMeBizBean") }
-            m.hookAfter { param ->
+                kSettingMeConfig.declaredMethods.firstOrNull { it.isPublic && it.returnType.name.contains("QQSettingMeBizBean") }
+            m?.hookAfter { param ->
                 val qqSettingMeBizBeanArray = param.result
                 val cSettingMeBizBean = qqSettingMeBizBeanArray::class.java.componentType!!
                 // 先初始化一个可变列表
@@ -298,8 +351,11 @@ object SimplifyQQSettingMe :
         }
 
         // QQ 9.0.80 在xml布局中固定了14个item，这里将上面步骤完成后还未初始化的item隐藏
+        // QQ 9.3.90: bizParts.QQSettingMeMenuPanelPart 已被基于 RecyclerView 的
+        // parts.QQSettingMeMenuPanelPartV3 取代，原先的 clazz!! 已经取不到，改为跳过。
         if (requireMinQQVersion(QQVersion.QQ_9_0_80)) {
-            "com.tencent.mobileqq.bizParts.QQSettingMeMenuPanelPart".clazz!!.method("onInitView")!!.hookAfter { param ->
+            Initiator.load("com/tencent/mobileqq/bizParts/QQSettingMeMenuPanelPart")
+                ?.method("onInitView")?.hookAfter { param ->
 //                val parent=param.thisObject.javaClass.declaredFields.first {
 //                    it.javaClass==ViewGroup::class.java && (it.get(param.thisObject) as ViewGroup).childCount>=14
 //                }.get(param.thisObject) as ViewGroup
