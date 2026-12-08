@@ -83,7 +83,7 @@ public class InjectDelayableHooks {
         IDynamicHook[] hooks = HookInstaller.queryAllAnnotatedHooks();
         for (IDynamicHook h : hooks) {
             try {
-                if (h.isEnabled() && h.isPreparationRequired()) {
+                if (h.isEnabled() && h.isTargetProcess() && h.isPreparationRequired()) {
                     needDeobf = true;
                     break;
                 }
@@ -100,111 +100,113 @@ public class InjectDelayableHooks {
         final ProportionDrawable[] prog = new ProportionDrawable[1];
         final TextView[] text = new TextView[1];
         DexDeobfsProvider.INSTANCE.enterDeobfsSection();
-        try (DexDeobfsBackend backend = DexDeobfsProvider.INSTANCE.getCurrentBackend()) {
+        try {
             if (needDeobf) {
-                final HashSet<Step> todos = new HashSet<>();
-                for (IDynamicHook h : hooks) {
-                    try {
-                        if (!h.isEnabled()) {
-                            continue;
-                        }
-                        if (h.isPreparationRequired()) {
-                            Step[] steps = h.makePreparationSteps();
-                            if (steps != null) {
-                                for (Step i : steps) {
-                                    if (!i.isDone()) {
-                                        todos.add(i);
+                try (DexDeobfsBackend backend = DexDeobfsProvider.INSTANCE.getCurrentBackend()) {
+                    final HashSet<Step> todos = new HashSet<>();
+                    for (IDynamicHook h : hooks) {
+                        try {
+                            if (!h.isEnabled() || !h.isTargetProcess()) {
+                                continue;
+                            }
+                            if (h.isPreparationRequired()) {
+                                Step[] steps = h.makePreparationSteps();
+                                if (steps != null) {
+                                    for (Step i : steps) {
+                                        if (!i.isDone()) {
+                                            todos.add(i);
+                                        }
                                     }
                                 }
                             }
-                        }
-                    } catch (Exception | LinkageError | AssertionError e) {
-                        if (h instanceof RuntimeErrorTracer) {
-                            ((RuntimeErrorTracer) h).traceError(e);
-                        } else {
-                            Log.e("Hook " + h.getClass().getName() + " failed to make preparation steps", e);
-                        }
-                    }
-                }
-                final ArrayList<Step> steps = new ArrayList<>(todos);
-                // collect all dex-deobfs steps if backend supports
-                HashSet<String> deobfIndexList = new HashSet<>(16);
-                for (Step step : steps) {
-                    if (step.getClass() == DexDeobfStep.class && !step.isDone()) {
-                        String id = ((DexDeobfStep) step).getId();
-                        deobfIndexList.add(id);
-                    }
-                }
-                if (backend.isBatchFindMethodSupported()) {
-                    List<DexKitTarget> ids = new LinkedList<>();
-                    for (String id : deobfIndexList) {
-                        DexKitTarget target = DexKitTargetSealedEnum.INSTANCE.valueOf(id);
-                        if (target instanceof DexKitTarget) {
-                            ids.add(target);
-                        }
-                    }
-                    ShadowBatchDexDeobfStep shadowBatchStep = new ShadowBatchDexDeobfStep(backend, ids.toArray(new DexKitTarget[0]));
-                    steps.add(shadowBatchStep);
-                }
-                steps.sort(Collections.reverseOrder());
-                for (int idx = 0; idx < steps.size(); idx++) {
-                    final int j = idx;
-                    if (SyncUtils.isMainProcess() && activity != null) {
-                        activity.runOnUiThread(() -> {
-                            if (overlay[0] == null) {
-                                overlay[0] = new LinearLayout(activity);
-                                overlay[0].setOrientation(LinearLayout.VERTICAL);
-                                overlay[0].setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
-                                overlay[0].setLayoutParams(new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
-                                main[0] = new LinearLayout(activity);
-                                overlay[0].addView(main[0]);
-                                main[0].setOrientation(LinearLayout.VERTICAL);
-                                main[0].setGravity(Gravity.CENTER);
-                                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
-                                llp.bottomMargin = LayoutHelper.dip2px(activity, 55);
-                                main[0].setLayoutParams(llp);
-                                LinearLayout lprop = new LinearLayout(activity);
-                                ViewCompat.setBackground(lprop, new SimpleBgDrawable(0, 0xA0808080, 2));
-                                final View _v = new View(activity);
-                                prog[0] = new ProportionDrawable(0xA0202020, 0x40FFFFFF,
-                                        Gravity.LEFT, 0);
-                                ViewCompat.setBackground(_v, prog[0]);
-                                int __3_ = LayoutHelper.dip2px(activity, 3);
-                                LinearLayout.LayoutParams _tmp_lllp = new LinearLayout.LayoutParams(
-                                        MATCH_PARENT, LayoutHelper.dip2px(activity, 4));
-                                _tmp_lllp.setMargins(__3_, __3_, __3_, __3_);
-                                lprop.addView(_v, _tmp_lllp);
-                                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
-                                int __5_ = LayoutHelper.dip2px(activity, 5);
-                                plp.setMargins(__5_ * 2, 0, __5_ * 2, __5_);
-                                main[0].addView(lprop, plp);
-                                text[0] = new TextView(activity);
-                                text[0].setTextSize(16);
-                                text[0].setGravity(Gravity.CENTER_HORIZONTAL);
-                                text[0].setTextColor(0xFF000000);
-                                text[0].setShadowLayer(__5_ * 2, -0, -0, 0xFFFFFFFF);
-                                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
-                                main[0].addView(text[0], tlp);
-                                ((ViewGroup) activity.getWindow().getDecorView()).addView(overlay[0]);
+                        } catch (Exception | LinkageError | AssertionError e) {
+                            if (h instanceof RuntimeErrorTracer) {
+                                ((RuntimeErrorTracer) h).traceError(e);
+                            } else {
+                                Log.e("Hook " + h.getClass().getName() + " failed to make preparation steps", e);
                             }
-                            String statusText;
-                            try {
-                                statusText = "QAuxiliary " + BuildConfig.VERSION_NAME + " 正在初始化:\n"
-                                        + steps.get(j).getDescription() + "\n每个类一般不会超过一分钟";
-                            } catch (Throwable e22) {
-                                statusText = e22.toString();
-                            }
-                            text[0].setText(statusText);
-                            prog[0].setProportion(1.0f * j / steps.size());
-                        });
-                    }
-                    try {
-                        Step step = steps.get(idx);
-                        if (!step.isDone()) {
-                            step.step();
                         }
-                    } catch (Throwable e) {
-                        Log.e(e);
+                    }
+                    final ArrayList<Step> steps = new ArrayList<>(todos);
+                    // collect all dex-deobfs steps if backend supports
+                    HashSet<String> deobfIndexList = new HashSet<>(16);
+                    for (Step step : steps) {
+                        if (step.getClass() == DexDeobfStep.class && !step.isDone()) {
+                            String id = ((DexDeobfStep) step).getId();
+                            deobfIndexList.add(id);
+                        }
+                    }
+                    if (backend.isBatchFindMethodSupported() && !deobfIndexList.isEmpty()) {
+                        List<DexKitTarget> ids = new LinkedList<>();
+                        for (String id : deobfIndexList) {
+                            DexKitTarget target = DexKitTargetSealedEnum.INSTANCE.valueOf(id);
+                            if (target instanceof DexKitTarget) {
+                                ids.add(target);
+                            }
+                        }
+                        ShadowBatchDexDeobfStep shadowBatchStep = new ShadowBatchDexDeobfStep(backend, ids.toArray(new DexKitTarget[0]));
+                        steps.add(shadowBatchStep);
+                    }
+                    steps.sort(Collections.reverseOrder());
+                    for (int idx = 0; idx < steps.size(); idx++) {
+                        final int j = idx;
+                        if (SyncUtils.isMainProcess() && activity != null) {
+                            activity.runOnUiThread(() -> {
+                                if (overlay[0] == null) {
+                                    overlay[0] = new LinearLayout(activity);
+                                    overlay[0].setOrientation(LinearLayout.VERTICAL);
+                                    overlay[0].setGravity(Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+                                    overlay[0].setLayoutParams(new ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT));
+                                    main[0] = new LinearLayout(activity);
+                                    overlay[0].addView(main[0]);
+                                    main[0].setOrientation(LinearLayout.VERTICAL);
+                                    main[0].setGravity(Gravity.CENTER);
+                                    LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+                                    llp.bottomMargin = LayoutHelper.dip2px(activity, 55);
+                                    main[0].setLayoutParams(llp);
+                                    LinearLayout lprop = new LinearLayout(activity);
+                                    ViewCompat.setBackground(lprop, new SimpleBgDrawable(0, 0xA0808080, 2));
+                                    final View _v = new View(activity);
+                                    prog[0] = new ProportionDrawable(0xA0202020, 0x40FFFFFF,
+                                            Gravity.LEFT, 0);
+                                    ViewCompat.setBackground(_v, prog[0]);
+                                    int __3_ = LayoutHelper.dip2px(activity, 3);
+                                    LinearLayout.LayoutParams _tmp_lllp = new LinearLayout.LayoutParams(
+                                            MATCH_PARENT, LayoutHelper.dip2px(activity, 4));
+                                    _tmp_lllp.setMargins(__3_, __3_, __3_, __3_);
+                                    lprop.addView(_v, _tmp_lllp);
+                                    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+                                    int __5_ = LayoutHelper.dip2px(activity, 5);
+                                    plp.setMargins(__5_ * 2, 0, __5_ * 2, __5_);
+                                    main[0].addView(lprop, plp);
+                                    text[0] = new TextView(activity);
+                                    text[0].setTextSize(16);
+                                    text[0].setGravity(Gravity.CENTER_HORIZONTAL);
+                                    text[0].setTextColor(0xFF000000);
+                                    text[0].setShadowLayer(__5_ * 2, -0, -0, 0xFFFFFFFF);
+                                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+                                    main[0].addView(text[0], tlp);
+                                    ((ViewGroup) activity.getWindow().getDecorView()).addView(overlay[0]);
+                                }
+                                String statusText;
+                                try {
+                                    statusText = "QAuxiliary " + BuildConfig.VERSION_NAME + " 正在初始化:\n"
+                                            + steps.get(j).getDescription() + "\n每个类一般不会超过一分钟";
+                                } catch (Throwable e22) {
+                                    statusText = e22.toString();
+                                }
+                                text[0].setText(statusText);
+                                prog[0].setProportion(1.0f * j / steps.size());
+                            });
+                        }
+                        try {
+                            Step step = steps.get(idx);
+                            if (!step.isDone()) {
+                                step.step();
+                            }
+                        } catch (Throwable e) {
+                            Log.e(e);
+                        }
                     }
                 }
             }
