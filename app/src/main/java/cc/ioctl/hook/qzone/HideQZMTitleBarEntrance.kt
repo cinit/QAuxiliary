@@ -92,8 +92,15 @@ object HideQZMTitleBarEntrance : CommonSwitchFunctionHook(
         }
 
         try {
-            val qZoneFeedxTopEntranceClass = Initiator.loadClass("com.qzone.reborn.feedx.widget.entrance.QZoneFeedxTopEntranceManagerView;")
-            val qZoneFeedxTopEntranceMethod = qZoneFeedxTopEntranceClass.getDeclaredMethod(qZoneFeedxTopEntranceMethodName)
+            val qZoneFeedxTopEntranceClass = Initiator.loadClass("com.qzone.reborn.feedx.widget.entrance.QZoneFeedxTopEntranceManagerView")
+            val qZoneFeedxTopEntranceMethod = runCatching {
+                qZoneFeedxTopEntranceClass.getDeclaredMethod(qZoneFeedxTopEntranceMethodName)
+            }.getOrNull() ?: qZoneFeedxTopEntranceClass.declaredMethods.singleOrNull {
+                java.lang.reflect.Modifier.isPrivate(it.modifiers) &&
+                    !java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.returnType == Void.TYPE &&
+                    it.parameterCount == 0
+            } ?: DexKit.requireMethodFromCache(QZoneFeedxTopEntranceMethod)
             hookBeforeIfEnabled(this, qZoneFeedxTopEntranceMethod) { param: MethodHookParam ->
                 val obj = param.thisObject as View
                 obj.isClickable = false
