@@ -1,13 +1,13 @@
 [versions]
 # AGP 9.? no longer supports `android.enableResourceOptimizations=false`, so do not use AGP 9.? for now.
 # AGP 10.0 no longer supports `android.newDsl=false`, so do not use AGP 10.0 for now.
-agp = "9.5.2"
-kotlin = "2.4.21"
-ksp = "2.3.14"
+agp = "9.5.3"
+kotlin = "2.5.0"
+ksp = "2.3.15"
 appCenter = "5.0.6"
 lifecycle = "2.11.1"
 materialDialog = "3.3.0"
-protobuf = "4.36.2"
+protobuf = "4.37.0"
 sealedEnum = "0.7.0"
 
 [libraries]
@@ -49,7 +49,7 @@ davemorrissey-subsampling-scale-image-view = { module = "com.davemorrissey.labs:
 flatbuffers-java = { module = "com.google.flatbuffers:flatbuffers-java", version = "23.5.26" }
 android-tools = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-gradle = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
-eclipse-jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version = "7.8.1.202611041320-r" }
+eclipse-jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version = "8.0.0.202612020050-r" }
 ksp = { module = "com.google.devtools.ksp:symbol-processing-api", version.ref = "ksp" }
 kotlinpoet-ksp = { module = "com.squareup:kotlinpoet-ksp", version = "2.4.0" }
 junit = { module = "junit:junit", version = "4.13.2" }
