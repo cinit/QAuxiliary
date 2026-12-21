@@ -1078,10 +1078,22 @@ data object Hd_DisableGrowHalfLayer_Method2 : DexKitTarget.UsingStr() {
 }
 
 data object Hd_GagInfoDisclosure_Method : DexKitTarget.UsingStr() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val traitString = arrayOf("<---0x2dc push  groupCode:")
     override val declaringClass = "com.tencent.imcore.message"
     override val filter = DexKitFilter.strInClsName("com/tencent/imcore/message/")
+
+    override fun verifyTargetMethod(methods: List<DexMethodDescriptor>): DexMethodDescriptor? {
+        return kotlin.runCatching {
+            val candidates = methods.filter(filter).distinctBy { it.toString() }
+            val legacy = candidates.filter { it.signature == "(Ljava/util/ArrayList;LOnlinePushPack/MsgInfo;)Z" }
+            if (legacy.isNotEmpty()) {
+                return legacy.singleOrNull()
+            }
+            candidates.filter { it.signature == "(LOnlinePushPack/DelMsgInfo;)Z" }.singleOrNull()
+        }.onFailure { Log.e(it) }.getOrNull()
+    }
 }
 
 data object OriginalPhotoNT_onInitView : DexKitTarget.UsingDexkit() {

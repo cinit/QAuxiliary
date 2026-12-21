@@ -40,7 +40,6 @@ import io.github.qauxv.util.Log
 import io.github.qauxv.util.QQVersion
 import io.github.qauxv.util.SyncUtils
 import io.github.qauxv.util.TIMVersion
-import io.github.qauxv.util.dexkit.CMessageRecordFactory
 import io.github.qauxv.util.dexkit.DexKit
 import io.github.qauxv.util.dexkit.Hd_GagInfoDisclosure_Method
 import io.github.qauxv.util.dexkit.NContactUtils_getBuddyName
@@ -48,18 +47,29 @@ import io.github.qauxv.util.dexkit.NContactUtils_getDiscussionMemberShowName
 import io.github.qauxv.util.requireMinQQVersion
 import io.github.qauxv.util.requireMinTimVersion
 import xyz.nextalone.util.get
+import java.lang.reflect.Field
+import java.lang.reflect.Modifier
+
+private fun isModernGagPush() =
+    requireMinQQVersion(QQVersion.QQ_9_0_73) || requireMinTimVersion(TIMVersion.TIM_4_0_95_BETA)
 
 @FunctionHookEntry
 @UiItemAgentEntry
 object GagInfoDisclosure : CommonSwitchFunctionHook(
     // TODO: 2020/6/12 Figure out whether MSF is really needed
     targetProc = SyncUtils.PROC_MAIN or SyncUtils.PROC_MSF,
-    targets = arrayOf(
-        CMessageRecordFactory,
-        NContactUtils_getDiscussionMemberShowName,
-        NContactUtils_getBuddyName,
-        Hd_GagInfoDisclosure_Method,
-    )
+    targets = if (isModernGagPush()) {
+        arrayOf(
+            NContactUtils_getDiscussionMemberShowName,
+            NContactUtils_getBuddyName,
+            Hd_GagInfoDisclosure_Method,
+        )
+    } else {
+        arrayOf(
+            NContactUtils_getDiscussionMemberShowName,
+            NContactUtils_getBuddyName,
+        )
+    }
 ) {
 
     override val name = "显示设置禁言的管理"
@@ -125,12 +135,51 @@ object GagInfoDisclosure : CommonSwitchFunctionHook(
         }
     }
 
+    private fun findUniqueMsgInfoField(startClass: Class<*>, msgInfoClass: Class<*>): Field? {
+        val matches = mutableListOf<Field>()
+        var cur: Class<*>? = startClass
+        while (cur != null && cur != Any::class.java) {
+            for (f in cur.declaredFields) {
+                if (!Modifier.isStatic(f.modifiers) && f.type == msgInfoClass) {
+                    matches.add(f)
+                }
+            }
+            cur = cur.superclass
+        }
+        return matches.singleOrNull()?.apply { isAccessible = true }
+    }
+
     override fun initOnce(): Boolean {
-        if (requireMinQQVersion(QQVersion.QQ_9_0_73) || requireMinTimVersion(TIMVersion.TIM_4_0_95_BETA)) {
-            hookAfterIfEnabled(DexKit.requireMethodFromCache(Hd_GagInfoDisclosure_Method)) { param ->
-                val msgInfo = param.args[1]
-                val vMsg = msgInfo.get("vMsg") as ByteArray? ?: return@hookAfterIfEnabled
-                if (vMsg[4].toInt() == 12) {
+        if (isModernGagPush()) {
+            val method = DexKit.loadMethodFromCache(Hd_GagInfoDisclosure_Method) ?: return false
+            val msgInfoClass = Initiator.load("OnlinePushPack.MsgInfo") ?: return false
+            val vMsgField = msgInfoClass.declaredFields.singleOrNull {
+                !Modifier.isStatic(it.modifiers) && it.name == "vMsg" && it.type == ByteArray::class.java
+            }?.apply { isAccessible = true } ?: return false
+            val shMsgTypeField = msgInfoClass.declaredFields.singleOrNull {
+                !Modifier.isStatic(it.modifiers) && it.name == "shMsgType"
+            }?.apply { isAccessible = true }
+
+            val params = method.parameterTypes
+            val msgInfoField: Field? = when {
+                params.size == 2 && params[1] == msgInfoClass -> null
+                !Modifier.isStatic(method.modifiers) && params.size == 1 && params[0].name == "OnlinePushPack.DelMsgInfo" ->
+                    findUniqueMsgInfoField(method.declaringClass, msgInfoClass) ?: return false
+                else -> return false
+            }
+
+            hookAfterIfEnabled(method) { param ->
+                val msgInfo = if (msgInfoField != null) {
+                    msgInfoField.get(param.thisObject)
+                } else {
+                    param.args.getOrNull(1)
+                } ?: return@hookAfterIfEnabled
+                if (msgInfoField != null && shMsgTypeField != null) {
+                    val msgType = (shMsgTypeField.get(msgInfo) as? Number)?.toInt() ?: return@hookAfterIfEnabled
+                    if (msgType != 0x2dc) return@hookAfterIfEnabled
+                }
+                val vMsg = vMsgField.get(msgInfo) as? ByteArray ?: return@hookAfterIfEnabled
+                if (vMsg.size >= 24 && vMsg[4].toInt() == 12) {
                     val selfUin = AppRuntimeHelper.getAccount()
                     val troopUin = getLongData(vMsg, 0).toString()
                     val opUinTmp = getLongData(vMsg, 6)
