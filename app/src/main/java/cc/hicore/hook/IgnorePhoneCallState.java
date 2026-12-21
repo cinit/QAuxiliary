@@ -30,6 +30,7 @@ import io.github.qauxv.base.annotation.UiItemAgentEntry;
 import io.github.qauxv.dsl.FunctionEntryRouter;
 import io.github.qauxv.hook.CommonSwitchFunctionHook;
 import io.github.qauxv.util.Initiator;
+import java.lang.reflect.Method;
 
 @FunctionHookEntry
 @UiItemAgentEntry
@@ -52,20 +53,59 @@ public class IgnorePhoneCallState extends CommonSwitchFunctionHook {
         return FunctionEntryRouter.Locations.Auxiliary.MISC_CATEGORY;
     }
 
+    private static boolean isCallSelfCaller() {
+        StackTraceElement[] stack = Thread.currentThread().getStackTrace();
+        for (StackTraceElement frame : stack) {
+            String cls = frame.getClassName();
+            if (cls.startsWith("com.tencent.av.")
+                    || cls.startsWith("com.tencent.qqnt.pluspanel.processor.util.GroupVideoEntrance")
+                    || cls.startsWith("com.tencent.qqnt.aio.toptip.VideoStatusTipsBar")
+                    || cls.startsWith("com.tencent.mobileqq.activity.recent.bannerprocessor.MultiVideoBannerProcessor")
+                    || cls.startsWith("com.tencent.qqnt.aio.helper.")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Override
     protected boolean initOnce() throws Exception {
-        HookUtils.hookBeforeIfEnabled(this,
-                Initiator.loadClass("com.tencent.mobileqq.kandian.glue.video.VideoVolumeControl")
-                        .getDeclaredMethod("isInPhoneCall", Context.class),
-                param -> param.setResult(false));
-        HookUtils.hookBeforeIfEnabled(this,
-                Initiator._QQAppInterface().getDeclaredMethod("isVideoChatting"),
-                param -> param.setResult(false));
-
-        HookUtils.hookBeforeIfEnabled(this,
-                Reflex.findSingleMethod(Initiator.loadClass("com.tencent.av.camera.QavCameraUsage"),
-                        boolean.class, false, Context.class, boolean.class),
-                param -> param.setResult(false));
-        return true;
+        boolean installed = false;
+        Class<?> app = Initiator._QQAppInterface();
+        if (app != null) {
+            try {
+                Method m = app.getDeclaredMethod("isVideoChatting");
+                if (m.getReturnType() == boolean.class) {
+                    HookUtils.hookBeforeIfEnabled(this, m, param -> {
+                        if (!isCallSelfCaller()) {
+                            param.setResult(false);
+                        }
+                    });
+                    installed = true;
+                }
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        Class<?> video = Initiator.load("com.tencent.mobileqq.kandian.glue.video.VideoVolumeControl");
+        if (video != null) {
+            try {
+                Method m = video.getDeclaredMethod("isInPhoneCall", Context.class);
+                if (m.getReturnType() == boolean.class) {
+                    HookUtils.hookBeforeIfEnabled(this, m, param -> param.setResult(false));
+                    installed = true;
+                }
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        Class<?> camera = Initiator.load("com.tencent.av.camera.QavCameraUsage");
+        if (camera != null) {
+            try {
+                Method m = Reflex.findSingleMethod(camera, boolean.class, false, Context.class, boolean.class);
+                HookUtils.hookBeforeIfEnabled(this, m, param -> param.setResult(false));
+                installed = true;
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        return installed;
     }
 }
