@@ -1011,10 +1011,13 @@ data object PlusPanel_PanelAdapter : DexKitTarget.UsingStr() {
 }
 
 data object Hd_FakePhone_Method : DexKitTarget.UsingStringVector() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val traitStringVectors = arrayOf(arrayOf("status", "wording", "target_desc", "target_name"))
     override val declaringClass = ""
-    override val filter = DexKitFilter.strInClsName("com/tencent/mobileqq/app/")
+    override val filter = DexKitFilter.strInClsName("com/tencent/mobileqq/app/") and { it: DexMethodDescriptor ->
+        it.signature == "(IZLjava/lang/Object;)V"
+    }
 }
 
 data object Hd_RemoveRedPackSkin_Class : DexKitTarget.UsingStr() {
