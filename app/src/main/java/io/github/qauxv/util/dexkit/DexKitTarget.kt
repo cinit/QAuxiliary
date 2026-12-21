@@ -1049,12 +1049,24 @@ data object Hd_AutoSendOriginalPhoto_photoListPanel_Method : DexKitTarget.UsingS
 }
 
 data object Hd_DisableGrowHalfLayer_Method1 : DexKitTarget.UsingStringVector() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val traitStringVectors = arrayOf(arrayOf("grow_half_layer_info", "grow_half_layer_tech_info"))
     override val declaringClass = "cooperation.vip.ad.GrowHalfLayerHelper"
     override val filter = DexKitFilter.strInClsName("cooperation/vip/ad/") and filter@{ it: DexMethodDescriptor ->
         val m = kotlin.runCatching { it.getMethodInstance(getHostClassLoader()) }.getOrNull() ?: return@filter false
-        m.returnType == Void.TYPE && m.paramCount == 3
+        val p = m.parameterTypes
+        m.returnType == Void.TYPE && (
+            p.size == 3 || (
+                m.isStatic &&
+                    p.size in 4..5 &&
+                    p[0] == m.declaringClass &&
+                    p[1] == android.app.Activity::class.java &&
+                    p[2].name == "cooperation.vip.ad.GrowHalfLayerInfo" &&
+                    p[3].name == "cooperation.vip.ad.GrowHalfLayerTechInfo" &&
+                    (p.size == 4 || p[4] == java.lang.Boolean.TYPE)
+                )
+            )
     }
 }
 
