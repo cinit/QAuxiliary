@@ -81,7 +81,12 @@ sealed class DexKitTarget {
     open val findMethod: Boolean = false
     abstract val filter: dexkitFilter
 
-    private val descCacheKey by lazy { ConfigData<String>("cache#$name#$version", ConfigManager.getCache()) }
+    open val cacheVersion: Int = 1
+
+    private val descCacheKey by lazy {
+        val suffix = if (cacheVersion == 1) "" else "#$cacheVersion"
+        ConfigData<String>("cache#$name#$version$suffix", ConfigManager.getCache())
+    }
     var descCache: String?
         get() = descCacheKey.value
         set(value) {
