@@ -1323,6 +1323,7 @@ data object Hd_ChatsListVB_OnCreateView_Method : DexKitTarget.UsingStr() {
 
 // V2 invalidates descriptors cached by earlier, narrower implementations of this feature.
 data object BlockPicByMd5_LoadImagePathV2 : DexKitTarget.UsingDexKitBridge() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val declaringClass = ""
     override val finder: DexKitBridgeFinder = { bridge ->
@@ -1331,7 +1332,7 @@ data object BlockPicByMd5_LoadImagePathV2 : DexKitTarget.UsingDexKitBridge() {
             matcher {
                 returnType(Void.TYPE)
                 paramTypes(
-                    "android.widget.ImageView",
+                    null,
                     "java.lang.String",
                     null,
                     "int",
