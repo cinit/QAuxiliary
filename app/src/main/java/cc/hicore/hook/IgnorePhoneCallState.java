@@ -58,6 +58,8 @@ public class IgnorePhoneCallState extends CommonSwitchFunctionHook {
         for (StackTraceElement frame : stack) {
             String cls = frame.getClassName();
             if (cls.startsWith("com.tencent.av.")
+                    || cls.startsWith("com.tencent.qav.")
+                    || cls.startsWith("com.tencent.mobileqq.activity.ChatActivityUtils")
                     || cls.startsWith("com.tencent.qqnt.pluspanel.processor.util.GroupVideoEntrance")
                     || cls.startsWith("com.tencent.qqnt.aio.toptip.VideoStatusTipsBar")
                     || cls.startsWith("com.tencent.mobileqq.activity.recent.bannerprocessor.MultiVideoBannerProcessor")
