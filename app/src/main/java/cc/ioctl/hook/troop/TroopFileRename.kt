@@ -29,7 +29,6 @@ import android.widget.TextView
 import androidx.core.graphics.toColorInt
 import com.github.kyuubiran.ezxhelper.utils.findFieldObjectAs
 import com.github.kyuubiran.ezxhelper.utils.getObjectByTypeAs
-import com.github.kyuubiran.ezxhelper.utils.invokeMethodAs
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.tencent.mobileqq.app.QQAppInterface
 import io.github.qauxv.base.annotation.FunctionHookEntry
@@ -43,6 +42,7 @@ import io.github.qauxv.dsl.uiSwitchPreference
 import io.github.qauxv.ui.CommonContextWrapper
 import io.github.qauxv.util.QQVersion
 import io.github.qauxv.util.Toasts
+import io.github.qauxv.util.dexkit.DexMethodDescriptor
 import io.github.qauxv.util.requireMinQQVersion
 import me.ketal.base.PluginDelayableHook
 import me.ketal.data.TroopFileInfo
@@ -74,12 +74,14 @@ object TroopFileRename : PluginDelayableHook("ketal_TroopFileRename"), View.OnCl
         val builder = ("com.tencent.mobileqq.troop.widget.$builderClzName").findClass(classLoader)
         builder.declaredMethods.find {
             val args = it.parameterTypes
-            it.returnType == Void.TYPE && args.size >= 3 && args[1].equals(View::class.java)
+            it.returnType == Void.TYPE && args.size >= 3 && args.getOrNull(1) == View::class.java
         }?.hookBefore(this) {
-            val ctx = it.args[0]
-            val obj = it.args[2] as Array<*>
-            val booleans = obj[0] as BooleanArray
-            val fileInfo = TroopFileInfo(obj[1]!!)
+            val ctx = it.args.getOrNull(0) ?: return@hookBefore
+            val obj = it.args.getOrNull(2) as? Array<*> ?: return@hookBefore
+            val booleans = obj.getOrNull(0) as? BooleanArray ?: return@hookBefore
+            if (booleans.size < 2) return@hookBefore
+            val raw = obj.getOrNull(1) ?: return@hookBefore
+            val fileInfo = runCatching { TroopFileInfo(raw) }.getOrNull() ?: return@hookBefore
             val uploader = fileInfo.uploader
             val gid = ctx.findFieldObjectAs<String> {
                 if (type != String::class.java) return@findFieldObjectAs false
@@ -90,7 +92,7 @@ object TroopFileRename : PluginDelayableHook("ketal_TroopFileRename"), View.OnCl
             val account = AppRuntimeHelper.getAccount()
             // the folder's size is 0, so it's a file
             if (fileInfo.size > 0) {
-                if (account == uploader || account == troopInfo.troopOwnerUin || account in troopInfo.troopAdmin!!) {
+                if (account == uploader || account == troopInfo.troopOwnerUin || troopInfo.troopAdmin?.contains(account) == true) {
                     // move rename delete
                     booleans[1] = true // show rename button if has permission
                 }
@@ -102,13 +104,17 @@ object TroopFileRename : PluginDelayableHook("ketal_TroopFileRename"), View.OnCl
         else if (requireMinQQVersion(QQVersion.QQ_8_9_88)) "d"
         else if (requireMinQQVersion(QQVersion.QQ_8_9_0)) "c"
         else "TrooFileTextViewMenuBuilder"
-        val updateRightMenuItem =
-            "Lcom/tencent/mobileqq/troop/widget/$clazzName;->updateRightMenuItem(ILjava/lang/Object;Lcom/tencent/widget/SwipRightMenuBuilder\$SwipRightMenuItem;Landroid/view/View\$OnClickListener;)Landroid/view/View;".method
+        val updateRightMenuItemDesc =
+            "Lcom/tencent/mobileqq/troop/widget/$clazzName;->updateRightMenuItem(ILjava/lang/Object;Lcom/tencent/widget/SwipRightMenuBuilder\$SwipRightMenuItem;Landroid/view/View\$OnClickListener;)Landroid/view/View;"
+        val updateRightMenuItem = runCatching {
+            DexMethodDescriptor(updateRightMenuItemDesc).getMethodInstance(classLoader)
+        }.getOrNull() ?: updateRightMenuItemDesc.method
         updateRightMenuItem.hookAfter(this) {
-            val obj = it.args[1] as Array<*>
-            val info = TroopFileInfo(obj[1]!!)
-            val textview = it.result as View
-            if ("重命名" != textview.invokeMethodAs<String>("getText")) return@hookAfter
+            val textview = it.result as? TextView ?: return@hookAfter
+            if ("重命名" != textview.text?.toString()) return@hookAfter
+            val obj = it.args.getOrNull(1) as? Array<*> ?: return@hookAfter
+            val raw = obj.getOrNull(1) ?: return@hookAfter
+            val info = runCatching { TroopFileInfo(raw) }.getOrNull() ?: return@hookAfter
             textview.setBackgroundColor("#2498F6".toColorInt())
             if (info.size > 0) {
                 // the folder's size is 0, so it's a file
