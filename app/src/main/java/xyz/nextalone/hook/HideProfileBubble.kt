@@ -25,6 +25,7 @@ import io.github.qauxv.base.annotation.FunctionHookEntry
 import io.github.qauxv.base.annotation.UiItemAgentEntry
 import io.github.qauxv.dsl.FunctionEntryRouter
 import io.github.qauxv.hook.CommonSwitchFunctionHook
+import io.github.qauxv.util.Initiator
 import io.github.qauxv.util.PlayQQVersion.PlayQQ_8_2_9
 import io.github.qauxv.util.QQVersion
 import io.github.qauxv.util.dexkit.DexKit
@@ -32,7 +33,6 @@ import io.github.qauxv.util.dexkit.NQQSettingMe_updateProfileBubble
 import io.github.qauxv.util.requireMinPlayQQVersion
 import io.github.qauxv.util.requireMinQQVersion
 import xyz.nextalone.util.replace
-import xyz.nextalone.util.throwOrTrue
 
 @FunctionHookEntry
 @UiItemAgentEntry
@@ -43,10 +43,16 @@ object HideProfileBubble : CommonSwitchFunctionHook(arrayOf(NQQSettingMe_updateP
 
     override val uiItemLocation = FunctionEntryRouter.Locations.Simplify.UI_PROFILE
 
-    override fun initOnce() = throwOrTrue {
-        DexKit.requireMethodFromCache(NQQSettingMe_updateProfileBubble).replace(this, null)
+    override fun initOnce(): Boolean {
+        val method = DexKit.loadMethodFromCache(NQQSettingMe_updateProfileBubble) ?: return false
+        method.replace(this, null)
+        return true
     }
 
     override val isAvailable: Boolean
-        get() = requireMinQQVersion(QQVersion.QQ_8_3_6) or requireMinPlayQQVersion(PlayQQ_8_2_9)
+        get() = requireMinPlayQQVersion(PlayQQ_8_2_9) ||
+            (requireMinQQVersion(QQVersion.QQ_8_3_6) &&
+                (!requireMinQQVersion(QQVersion.QQ_8_9_90) ||
+                    Initiator.getHostClassLoader() == null ||
+                    Initiator.load("com.tencent.mobileqq.QQSettingMeView") != null))
 }

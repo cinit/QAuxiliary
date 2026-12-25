@@ -81,7 +81,12 @@ sealed class DexKitTarget {
     open val findMethod: Boolean = false
     abstract val filter: dexkitFilter
 
-    private val descCacheKey by lazy { ConfigData<String>("cache#$name#$version", ConfigManager.getCache()) }
+    open val cacheVersion: Int = 1
+
+    private val descCacheKey by lazy {
+        val suffix = if (cacheVersion == 1) "" else "#$cacheVersion"
+        ConfigData<String>("cache#$name#$version$suffix", ConfigManager.getCache())
+    }
     var descCache: String?
         get() = descCacheKey.value
         set(value) {
@@ -1006,10 +1011,13 @@ data object PlusPanel_PanelAdapter : DexKitTarget.UsingStr() {
 }
 
 data object Hd_FakePhone_Method : DexKitTarget.UsingStringVector() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val traitStringVectors = arrayOf(arrayOf("status", "wording", "target_desc", "target_name"))
     override val declaringClass = ""
-    override val filter = DexKitFilter.strInClsName("com/tencent/mobileqq/app/")
+    override val filter = DexKitFilter.strInClsName("com/tencent/mobileqq/app/") and { it: DexMethodDescriptor ->
+        it.signature == "(IZLjava/lang/Object;)V"
+    }
 }
 
 data object Hd_RemoveRedPackSkin_Class : DexKitTarget.UsingStr() {
@@ -1041,12 +1049,24 @@ data object Hd_AutoSendOriginalPhoto_photoListPanel_Method : DexKitTarget.UsingS
 }
 
 data object Hd_DisableGrowHalfLayer_Method1 : DexKitTarget.UsingStringVector() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val traitStringVectors = arrayOf(arrayOf("grow_half_layer_info", "grow_half_layer_tech_info"))
     override val declaringClass = "cooperation.vip.ad.GrowHalfLayerHelper"
     override val filter = DexKitFilter.strInClsName("cooperation/vip/ad/") and filter@{ it: DexMethodDescriptor ->
         val m = kotlin.runCatching { it.getMethodInstance(getHostClassLoader()) }.getOrNull() ?: return@filter false
-        m.returnType == Void.TYPE && m.paramCount == 3
+        val p = m.parameterTypes
+        m.returnType == Void.TYPE && (
+            p.size == 3 || (
+                m.isStatic &&
+                    p.size in 4..5 &&
+                    p[0] == m.declaringClass &&
+                    p[1] == android.app.Activity::class.java &&
+                    p[2].name == "cooperation.vip.ad.GrowHalfLayerInfo" &&
+                    p[3].name == "cooperation.vip.ad.GrowHalfLayerTechInfo" &&
+                    (p.size == 4 || p[4] == java.lang.Boolean.TYPE)
+                )
+            )
     }
 }
 
@@ -1058,10 +1078,22 @@ data object Hd_DisableGrowHalfLayer_Method2 : DexKitTarget.UsingStr() {
 }
 
 data object Hd_GagInfoDisclosure_Method : DexKitTarget.UsingStr() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val traitString = arrayOf("<---0x2dc push  groupCode:")
     override val declaringClass = "com.tencent.imcore.message"
     override val filter = DexKitFilter.strInClsName("com/tencent/imcore/message/")
+
+    override fun verifyTargetMethod(methods: List<DexMethodDescriptor>): DexMethodDescriptor? {
+        return kotlin.runCatching {
+            val candidates = methods.filter(filter).distinctBy { it.toString() }
+            val legacy = candidates.filter { it.signature == "(Ljava/util/ArrayList;LOnlinePushPack/MsgInfo;)Z" }
+            if (legacy.isNotEmpty()) {
+                return legacy.singleOrNull()
+            }
+            candidates.filter { it.signature == "(LOnlinePushPack/DelMsgInfo;)Z" }.singleOrNull()
+        }.onFailure { Log.e(it) }.getOrNull()
+    }
 }
 
 data object OriginalPhotoNT_onInitView : DexKitTarget.UsingDexkit() {
@@ -1291,6 +1323,7 @@ data object Hd_ChatsListVB_OnCreateView_Method : DexKitTarget.UsingStr() {
 
 // V2 invalidates descriptors cached by earlier, narrower implementations of this feature.
 data object BlockPicByMd5_LoadImagePathV2 : DexKitTarget.UsingDexKitBridge() {
+    override val cacheVersion = 2
     override val findMethod = true
     override val declaringClass = ""
     override val finder: DexKitBridgeFinder = { bridge ->
@@ -1299,7 +1332,7 @@ data object BlockPicByMd5_LoadImagePathV2 : DexKitTarget.UsingDexKitBridge() {
             matcher {
                 returnType(Void.TYPE)
                 paramTypes(
-                    "android.widget.ImageView",
+                    null,
                     "java.lang.String",
                     null,
                     "int",

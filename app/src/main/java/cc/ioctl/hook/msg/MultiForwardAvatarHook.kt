@@ -29,20 +29,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.core.text.buildSpannedString
 import androidx.core.text.method.LinkMovementMethodCompat
-import cc.hicore.QApp.QAppUtils
 import cc.ioctl.hook.profile.OpenProfileCard
 import cc.ioctl.util.HostInfo
 import cc.ioctl.util.HostStyledViewBuilder
 import cc.ioctl.util.LayoutHelper
 import cc.ioctl.util.Reflex
+import cc.ioctl.util.hookAfterIfEnabled
 import cc.ioctl.util.hookBeforeIfEnabled
 import cc.ioctl.util.ui.FaultyDialog
-import com.github.kyuubiran.ezxhelper.utils.hookBefore
 import com.tencent.qqnt.kernel.nativeinterface.MsgRecord
 import io.github.qauxv.R
 import io.github.qauxv.base.annotation.DexDeobfs
@@ -74,9 +72,13 @@ import xyz.nextalone.util.invoke
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 
+private fun isNtAvatarHook() = requireMinQQVersion(QQVersion.QQ_8_9_63_BETA_11345)
+
 @FunctionHookEntry
 @UiItemAgentEntry
-object MultiForwardAvatarHook : CommonSwitchFunctionHook(arrayOf(CAIOUtils, Multiforward_Avatar_setListener_NT)), OnBubbleBuilder, DexKitFinder {
+object MultiForwardAvatarHook : CommonSwitchFunctionHook(
+    if (isNtAvatarHook()) emptyArray() else arrayOf(CAIOUtils)
+), OnBubbleBuilder, DexKitFinder {
 
     override val name = "转发消息点头像查看详细信息"
     override val description = "仅限合并转发的消息"
@@ -84,26 +86,30 @@ object MultiForwardAvatarHook : CommonSwitchFunctionHook(arrayOf(CAIOUtils, Mult
 
     private var mChatItemHeadIconViewId = 0
 
-
     override val isNeedFind: Boolean
-        get() = QAppUtils.isQQnt() && Multiforward_Avatar_setListener_NT.descCache == null
+        get() = isNtAvatarHook() && Multiforward_Avatar_setListener_NT.descCache == null
 
     override fun doFind(): Boolean {
         getCurrentBackend().use { backend ->
             val dexKit = backend.getDexKitBridge()
-            val m = dexKit.findMethod {
+            val candidates = dexKit.findMethod {
                 matcher {
                     declaredClass = "com.tencent.mobileqq.aio.msglist.holder.component.avatar.AIOAvatarContentComponent"
                     returnType = "void"
-                    paramTypes(*arrayOf<Class<*>>())
                     addInvoke {
                         name = "setOnClickListener"
                     }
                 }
             }
-            if (m.size != 1) return false
-            Log.d("save id: " + nameOf(Multiforward_Avatar_setListener_NT) + ",method: " + m.first().descriptor)
-            Multiforward_Avatar_setListener_NT.descCache = m.first().descriptor
+            val target = candidates.singleOrNull { it.descriptor.endsWith("()V") }
+                ?: candidates.singleOrNull {
+                    val params = it.descriptor.substringAfter('(').substringBefore(')')
+                    params.startsWith("IL") && params.endsWith(";Ljava/util/List;") &&
+                        params.indexOf(';') == params.length - ";Ljava/util/List;".length
+                }
+                ?: return false
+            Log.d("save id: " + nameOf(Multiforward_Avatar_setListener_NT) + ",method: " + target.descriptor)
+            Multiforward_Avatar_setListener_NT.descCache = target.descriptor
             return true
         }
     }
@@ -127,56 +133,78 @@ object MultiForwardAvatarHook : CommonSwitchFunctionHook(arrayOf(CAIOUtils, Mult
     }
 
     private val mSteps by lazy {
-        val steps = mutableListOf(mStep)
-        super.makePreparationSteps()?.let {
-            steps.addAll(it)
+        if (isNtAvatarHook()) {
+            arrayOf(mStep)
+        } else {
+            super.makePreparationSteps() ?: emptyArray()
         }
-        steps.toTypedArray()
     }
 
     override fun makePreparationSteps(): Array<Step> = mSteps
 
     override val isPreparationRequired: Boolean
-        get() = isNeedFind || DexKit.isRunDexDeobfuscationRequired(CAIOUtils)
+        get() = if (isNtAvatarHook()) isNeedFind else DexKit.isRunDexDeobfuscationRequired(CAIOUtils)
 
     @SuppressLint("DiscouragedApi")
     @Throws(Exception::class)
     public override fun initOnce(): Boolean {
-        if (requireMinQQVersion(QQVersion.QQ_8_9_63_BETA_11345)) {
+        if (isNtAvatarHook()) {
             val clz = Initiator.loadClass("com.tencent.mobileqq.aio.msglist.holder.component.avatar.AIOAvatarContentComponent")
-            // 设置头像点击和长按事件的方法
-            DexKit.requireMethodFromCache(Multiforward_Avatar_setListener_NT).hookBefore { param ->
-                var layout: RelativeLayout?
-                clz.declaredFields.single {//Lazy avatarContainer
-                    it.name == when {
-                        requireMinQQVersion(QQVersion.QQ_9_1_70) -> "h"
-                        requireMinQQVersion(QQVersion.QQ_9_1_50) -> "i"
-                        requireMinQQVersion(QQVersion.QQ_9_0_90) -> "h"
-                        requireMinQQVersion(QQVersion.QQ_9_0_65) -> "i"
-                        else -> "h"
-                    }
-                }.let {
-                    it.isAccessible = true  //Lazy
-                    layout = (it.get(param.thisObject))!!.invoke("getValue") as RelativeLayout
+            val targetMethod = DexKit.loadMethodFromCache(Multiforward_Avatar_setListener_NT) ?: return false
+            val avatarGetter = clz.declaredMethods.singleOrNull {
+                !Modifier.isStatic(it.modifiers) &&
+                    it.parameterTypes.isEmpty() &&
+                    it.returnType.name == "com.tencent.mobileqq.aio.widget.AvatarContainer"
+            }?.apply { isAccessible = true }
+            val legacyLazyField = if (avatarGetter == null) {
+                val fieldName = when {
+                    requireMinQQVersion(QQVersion.QQ_9_1_70) -> "h"
+                    requireMinQQVersion(QQVersion.QQ_9_1_50) -> "i"
+                    requireMinQQVersion(QQVersion.QQ_9_0_90) -> "h"
+                    requireMinQQVersion(QQVersion.QQ_9_0_65) -> "i"
+                    else -> "h"
                 }
-                if (layout!!.context.javaClass.name == "com.tencent.mobileqq.activity.MultiForwardActivity") {
-                    layout!!.setOnClickListener {
-                        clz.declaredFields.single {
-                            it.type.name == "com.tencent.mobileqq.aio.msg.AIOMsgItem"
-                        }.let {
-                            it.isAccessible = true
-                            try {
-                                (it.get(param.thisObject)!!.invoke("getMsgRecord")!! as MsgRecord).let {
-                                    val senderUin = it.senderUin   //对方QQ
-                                    val troopUin = if (it.chatType == ChatTypeConstants.GROUP) it.peerUin else null
-                                    createAndShowDialogCommon(layout!!.context, it, senderUin, troopUin)
-                                }
-                            } catch (e: Exception) {
-                                FaultyDialog.show(layout!!.context, e)
-                            }
-                        }
+                clz.declaredFields.singleOrNull {
+                    !Modifier.isStatic(it.modifiers) && it.name == fieldName && it.type.name == "kotlin.Lazy"
+                }?.apply { isAccessible = true }
+            } else {
+                null
+            }
+            if (avatarGetter == null && legacyLazyField == null) return false
+            val msgItemField = clz.declaredFields.singleOrNull {
+                !Modifier.isStatic(it.modifiers) && it.type.name == "com.tencent.mobileqq.aio.msg.AIOMsgItem"
+            }?.apply { isAccessible = true } ?: return false
+
+            fun bindClick(component: Any): Boolean {
+                val layout = (avatarGetter?.invoke(component)
+                    ?: legacyLazyField?.get(component)?.invoke("getValue")) as? View
+                    ?: return false
+                if (layout.context.javaClass.name != "com.tencent.mobileqq.activity.MultiForwardActivity") {
+                    return false
+                }
+                layout.setOnClickListener {
+                    try {
+                        val msgItem = msgItemField.get(component) ?: return@setOnClickListener
+                        val msgRecord = msgItem.invoke("getMsgRecord") as? MsgRecord ?: return@setOnClickListener
+                        val senderUin = msgRecord.senderUin
+                        val troopUin = if (msgRecord.chatType == ChatTypeConstants.GROUP) msgRecord.peerUin else null
+                        createAndShowDialogCommon(layout.context, msgRecord, senderUin, troopUin)
+                    } catch (e: Exception) {
+                        FaultyDialog.show(layout.context, e)
                     }
-                    param.result = null
+                }
+                return true
+            }
+
+            if (targetMethod.parameterTypes.isEmpty()) {
+                hookBeforeIfEnabled(targetMethod) { param ->
+                    if (bindClick(param.thisObject)) {
+                        param.result = null
+                    }
+                }
+            } else {
+                hookAfterIfEnabled(targetMethod) { param ->
+                    bindClick(param.thisObject)
                 }
             }
             return true
