@@ -42,7 +42,6 @@ import java.lang.reflect.Modifier
 object FixSimpleUiInputBtnCenter : CommonSwitchFunctionHook() {
 
     private const val TAG_LISTENER = 0x7f716179
-    private const val TAG_BASE_HEIGHT = 0x7f71617a
 
     override val name = "修复体验模式输入栏按钮居中"
 
@@ -118,40 +117,50 @@ object FixSimpleUiInputBtnCenter : CommonSwitchFunctionHook() {
         val editHeight = editText.height
         if (editHeight <= 0 || container.height <= 0) return
 
-        val baseHeight = if (editText.lineCount <= 1) {
-            editText.setTag(TAG_BASE_HEIGHT, editHeight)
-            editHeight
-        } else {
-            (editText.getTag(TAG_BASE_HEIGHT) as? Int)?.takeIf { it > 0 }
-                ?: editText.minHeight.takeIf { it > 0 }
-                ?: (editText.lineHeight + editText.paddingTop + editText.paddingBottom)
-        }
+        val baseHeight = resolveSingleLineBaseHeight(editText, editHeight)
         val editBottomInset = ((container.height - container.paddingBottom) - editText.bottom).coerceAtLeast(0)
 
         for (i in 0 until container.childCount) {
             val child = container.getChildAt(i)
+            val target: View
+            val iconBtn: ImageButton
+            val outerBottomMargin: Int
             when {
                 child is ImageButton -> {
-                    val iconHeight = child.height.takeIf { it > 0 } ?: child.layoutParams?.height ?: continue
-                    if (iconHeight <= 0) continue
-                    val targetMargin = editBottomInset + ((baseHeight - iconHeight) / 2).coerceAtLeast(0)
-                    updateBottomMargin(child, targetMargin)
+                    target = child
+                    iconBtn = child
+                    outerBottomMargin = 0
                 }
                 child is FrameLayout && child.childCount > 0 -> {
-                    val outerBottomMargin = (child.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
-                    for (j in 0 until child.childCount) {
-                        val directChild = child.getChildAt(j)
-                        val innerBtn = findFirstImageButton(directChild) ?: continue
-                        val iconHeight = innerBtn.height.takeIf { it > 0 } ?: innerBtn.layoutParams?.height ?: break
-                        if (iconHeight <= 0) break
-                        val targetMargin = (editBottomInset - outerBottomMargin + (baseHeight - iconHeight) / 2)
-                            .coerceAtLeast(0)
-                        updateBottomMargin(directChild, targetMargin)
-                        break
-                    }
+                    val found = findDirectChildWithImageButton(child) ?: continue
+                    target = found.first
+                    iconBtn = found.second
+                    outerBottomMargin = (child.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
                 }
+                else -> continue
             }
+            val iconHeight = iconBtn.height.takeIf { it > 0 } ?: iconBtn.layoutParams?.height ?: continue
+            if (iconHeight <= 0) continue
+            val centerOffset = ((baseHeight - iconHeight) / 2).coerceAtLeast(0)
+            val targetMargin = (editBottomInset - outerBottomMargin + centerOffset).coerceAtLeast(0)
+            updateBottomMargin(target, targetMargin)
         }
+    }
+
+    private fun resolveSingleLineBaseHeight(editText: EditText, editHeight: Int): Int {
+        val symmetricPadding = minOf(editText.paddingTop, editText.paddingBottom).coerceAtLeast(0) * 2
+        val singleLineTextHeight = if (editText.lineHeight > 0) editText.lineHeight + symmetricPadding else 0
+        val singleLineHeight = maxOf(editText.minimumHeight, editText.minHeight, singleLineTextHeight)
+        return if (singleLineHeight > 0) singleLineHeight.coerceAtMost(editHeight) else editHeight
+    }
+
+    private fun findDirectChildWithImageButton(container: FrameLayout): Pair<View, ImageButton>? {
+        for (i in 0 until container.childCount) {
+            val directChild = container.getChildAt(i)
+            val innerBtn = findFirstImageButton(directChild)
+            if (innerBtn != null) return directChild to innerBtn
+        }
+        return null
     }
 
     private fun updateBottomMargin(view: View, targetMargin: Int) {
