@@ -57,6 +57,9 @@ abstract class BaseFunctionHook(
         get() = mInitializeResult
 
     override fun initialize(): Boolean {
+        if (!isAvailable) {
+            return false
+        }
         if (mInitialized) {
             return mInitializeResult
         }
@@ -88,6 +91,7 @@ abstract class BaseFunctionHook(
 
     override val isPreparationRequired: Boolean
         get() {
+            if (!isAvailable) return false
             if (this is DexKitFinder) {
                 if (this.isNeedFind) {
                     return true

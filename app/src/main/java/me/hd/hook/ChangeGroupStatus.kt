@@ -22,16 +22,21 @@
 
 package me.hd.hook
 
+import cc.ioctl.util.hookBeforeIfEnabled
 import com.github.kyuubiran.ezxhelper.utils.hookBefore
 import io.github.qauxv.base.annotation.FunctionHookEntry
 import io.github.qauxv.base.annotation.UiItemAgentEntry
 import io.github.qauxv.dsl.FunctionEntryRouter
 import io.github.qauxv.hook.CommonSwitchFunctionHook
+import io.github.qauxv.util.Initiator
 import io.github.qauxv.util.QQVersion
 import io.github.qauxv.util.requireMinQQVersion
 import io.github.qauxv.util.xpcompat.XposedHelpers
 import xyz.nextalone.util.clazz
 import xyz.nextalone.util.method
+import java.lang.reflect.Constructor
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 @FunctionHookEntry
 @UiItemAgentEntry
@@ -43,37 +48,110 @@ object ChangeGroupStatus : CommonSwitchFunctionHook() {
         可能导致 QQ 界面卡顿, 若非必要请保持关闭状态
     """.trimIndent()
     override val uiItemLocation = FunctionEntryRouter.Locations.Auxiliary.GROUP_CATEGORY
-    override val isAvailable = requireMinQQVersion(QQVersion.QQ_8_9_88)
+    override val isAvailable: Boolean
+        get() = requireMinQQVersion(QQVersion.QQ_8_9_88) &&
+            (Initiator.getHostClassLoader() == null ||
+                !requireMinQQVersion(QQVersion.QQ_9_1_50) ||
+                resolveTargets() != null)
+
+    private data class Targets(
+        val troopInfoUnreadable: Method,
+        val troopListIsExit: Method,
+        val joinStateChangeCtor: Constructor<*>,
+        val blockStateChangeCtor: Constructor<*>,
+        val topicGroupFrozenStateChangeCtor: Constructor<*>?,
+        val settingRespHandler: Method,
+        val respErrCodeGetter: Method,
+    )
+
+    private fun findExactMethod(
+        className: String,
+        methodName: String,
+        returnType: Class<*>,
+        vararg paramTypes: Class<*>,
+    ): Method? = Initiator.load(className)?.declaredMethods?.singleOrNull {
+        it.name == methodName && it.returnType == returnType && it.parameterTypes.contentEquals(paramTypes)
+    }
+
+    private fun findExactConstructor(
+        className: String,
+        vararg paramTypes: Class<*>,
+    ): Constructor<*>? = Initiator.load(className)?.declaredConstructors?.singleOrNull {
+        it.parameterTypes.contentEquals(paramTypes)
+    }
+
+    private fun resolveTargets(): Targets? {
+        val troopInfoUnreadable = findExactMethod(
+            "com.tencent.mobileqq.data.troop.TroopInfo",
+            "isUnreadableBlock",
+            Boolean::class.javaPrimitiveType!!
+        ) ?: return null
+        val troopListIsExit = findExactMethod(
+            "com.tencent.qqnt.troop.TroopListRepo",
+            "isExit",
+            Boolean::class.javaPrimitiveType!!,
+            String::class.java,
+            String::class.java,
+            Boolean::class.javaPrimitiveType!!
+        ) ?: return null
+        val joinStateChangeCtor = findExactConstructor(
+            "com.tencent.mobileqq.aio.input.joinstate.GroupJoinStateIntent\$GroupJoinStateChange",
+            Boolean::class.javaPrimitiveType!!
+        ) ?: return null
+        val blockStateChangeCtor = findExactConstructor(
+            "com.tencent.mobileqq.aio.input.blockstate.GroupBlockStateIntent\$GroupBlockStateChange",
+            Boolean::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!
+        ) ?: return null
+        val topicGroupFrozenStateChangeCtor = findExactConstructor(
+            "com.tencent.mobileqq.aio.input.blockstate.GroupBlockStateIntent\$TopicGroupFrozenStateChange",
+            Boolean::class.javaPrimitiveType!!
+        )
+        val settingVmClass = Initiator.load("com.tencent.mobileqq.troop.troopsetting.vm.TroopSettingViewModel")
+            ?: return null
+        val settingRespHandler = settingVmClass.declaredMethods.singleOrNull {
+            Modifier.isStatic(it.modifiers) &&
+                it.returnType == Void.TYPE &&
+                it.parameterTypes.size == 3 &&
+                it.parameterTypes[0] == settingVmClass &&
+                it.parameterTypes[1] == String::class.java &&
+                it.parameterTypes[2].name.startsWith("com.tencent.qqnt.troopmemberlist.datasync.")
+        } ?: return null
+        val respErrCodeGetter = settingRespHandler.parameterTypes[2].declaredMethods.singleOrNull {
+            !Modifier.isStatic(it.modifiers) &&
+                it.parameterTypes.isEmpty() &&
+                it.returnType == Int::class.javaPrimitiveType
+        }?.apply { isAccessible = true } ?: return null
+        return Targets(
+            troopInfoUnreadable = troopInfoUnreadable,
+            troopListIsExit = troopListIsExit,
+            joinStateChangeCtor = joinStateChangeCtor,
+            blockStateChangeCtor = blockStateChangeCtor,
+            topicGroupFrozenStateChangeCtor = topicGroupFrozenStateChangeCtor,
+            settingRespHandler = settingRespHandler,
+            respErrCodeGetter = respErrCodeGetter,
+        )
+    }
 
     override fun initOnce(): Boolean {
         if (requireMinQQVersion(QQVersion.QQ_9_1_50)) {
-            if (requireMinQQVersion(QQVersion.QQ_9_1_70)) {
-                "Lcom/tencent/mobileqq/aio/input/reply/i;->l()Z".method.hookBefore {
-                    it.result = false
-                }
-            } else {
-                "Lcom/tencent/mobileqq/aio/input/reply/i;->m()Z".method.hookBefore {
-                    it.result = false
-                }
+            val targets = resolveTargets() ?: return false
+            hookBeforeIfEnabled(targets.troopInfoUnreadable) { it.result = false }
+            hookBeforeIfEnabled(targets.troopListIsExit) { it.result = false }
+            hookBeforeIfEnabled(targets.joinStateChangeCtor) { it.args[0] = true }
+            hookBeforeIfEnabled(targets.blockStateChangeCtor) { it.args[0] = false }
+            targets.topicGroupFrozenStateChangeCtor?.let { ctor ->
+                hookBeforeIfEnabled(ctor) { it.args[0] = false }
             }
-            "Lcom/tencent/mobileqq/aio/msglist/holder/component/b;->r()Z".method.hookBefore {
-                it.result = false
-            }
-            "Lcom/tencent/mobileqq/data/troop/TroopInfo;->isUnreadableBlock()Z".method.hookBefore {
-                it.result = false
-            }
-            if (requireMinQQVersion(QQVersion.QQ_9_1_70)) {
-                "Lcom/tencent/mobileqq/troop/troopsetting/vm/TroopSettingViewModel;->a3()V".method.hookBefore {
-                    it.result = null
-                }
-            } else {
-                "Lcom/tencent/mobileqq/troop/troopsetting/vm/TroopSettingViewModel;->Q2()V".method.hookBefore {
-                    it.result = null
+            hookBeforeIfEnabled(targets.settingRespHandler) { param ->
+                val resp = param.args.getOrNull(2) ?: return@hookBeforeIfEnabled
+                val errCode = targets.respErrCodeGetter.invoke(resp) as? Int ?: return@hookBeforeIfEnabled
+                // 72: 非群成员错误码，阻止退群提示、清缓存与退出群设置页
+                if (errCode == 72) {
+                    param.result = null
                 }
             }
-            "Lcom/tencent/qqnt/troop/TroopListRepo;->isExit(Ljava/lang/String;Ljava/lang/String;Z)Z".method.hookBefore {
-                it.result = false
-            }
+            return true
         } else if (requireMinQQVersion(QQVersion.QQ_9_0_8)) {
             "Lcom/tencent/qqnt/aio/helper/TroopBlockHelper\$groupListener\$1;->a(Ljava/util/List;)V".method.hookBefore {
                 val list = it.args[0] as List<*>

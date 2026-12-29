@@ -28,8 +28,8 @@ import android.widget.TextView
 import cc.ioctl.util.HookUtils.BeforeAndAfterHookedMethod
 import cc.ioctl.util.HookUtils.hookBeforeAndAfterIfEnabled
 import cc.ioctl.util.LayoutHelper
+import cc.ioctl.util.hookAfterIfEnabled
 import cc.ioctl.util.hookBeforeIfEnabled
-import com.github.kyuubiran.ezxhelper.utils.findFieldObjectAs
 import com.github.kyuubiran.ezxhelper.utils.hookAfter
 import io.github.qauxv.base.annotation.FunctionHookEntry
 import io.github.qauxv.base.annotation.UiItemAgentEntry
@@ -46,9 +46,9 @@ import io.github.qauxv.util.dexkit.NCustomWidgetUtil_updateCustomNoteTxt
 import io.github.qauxv.util.requireMinQQVersion
 import io.github.qauxv.util.requireMinTimVersion
 import io.github.qauxv.util.xpcompat.XC_MethodHook.MethodHookParam
-import me.ketal.util.findViewByType
 import xyz.nextalone.util.get
 import xyz.nextalone.util.throwOrTrue
+import java.lang.reflect.Modifier
 
 /**
  * 显示具体消息数量
@@ -58,11 +58,15 @@ import xyz.nextalone.util.throwOrTrue
 @FunctionHookEntry
 @UiItemAgentEntry
 object ShowMsgCount : CommonSwitchFunctionHook(
-    targets = arrayOf(
-        CCustomWidgetUtil_updateCustomNoteTxt_NT,
-        AIOTitleVB_updateLeftTopBack_NT,
-        NCustomWidgetUtil_updateCustomNoteTxt,
-    ),
+    targets = if (requireMinQQVersion(QQVersion.QQ_9_2_30)) {
+        emptyArray()
+    } else {
+        arrayOf(
+            CCustomWidgetUtil_updateCustomNoteTxt_NT,
+            AIOTitleVB_updateLeftTopBack_NT,
+            NCustomWidgetUtil_updateCustomNoteTxt,
+        )
+    },
     targetProc = SyncUtils.PROC_ANY
 ) {
 
@@ -141,16 +145,31 @@ object ShowMsgCount : CommonSwitchFunctionHook(
         }
 
         if (requireMinQQVersion(QQVersion.QQ_9_2_30)) {
-            // 总消息数量 9.2.30 ~ 9.2.55
-            val clz = Initiator.loadClass("com.tencent.mobileqq.activity.framebusiness.controllerinject.FrameControllerInjectImpl")
-            val method = clz.declaredMethods.single { method ->
-                val params = method.parameterTypes
-                params.size == 5 && params[0] == Int::class.java && params[1] == Int::class.java && params[2] == Int::class.java
-                    && params[3] == Initiator.loadClass("com.tencent.mobileqq.quibadge.QUIBadge")
-                    && params[4] == String::class.java
-            }
-            hookBeforeIfEnabled(method) { param ->
-                param.args[2] = Int.MAX_VALUE
+            // 总消息数量 9.2.30+
+            val clz = Initiator.load("com.tencent.mobileqq.activity.framebusiness.controllerinject.FrameControllerInjectImpl")
+            val badgeClz = Initiator.load("com.tencent.mobileqq.quibadge.QUIBadge")
+            if (clz != null && badgeClz != null) {
+                val legacyMethod = clz.declaredMethods.singleOrNull { method ->
+                    method.returnType == Void.TYPE && method.parameterTypes.contentEquals(
+                        arrayOf(Int::class.java, Int::class.java, Int::class.java, badgeClz, String::class.java)
+                    )
+                }
+                if (legacyMethod != null) {
+                    hookBeforeIfEnabled(legacyMethod) { param ->
+                        param.args[2] = Int.MAX_VALUE
+                    }
+                } else {
+                    val newMethod = clz.declaredMethods.singleOrNull { method ->
+                        method.returnType == Void.TYPE && method.parameterTypes.contentEquals(
+                            arrayOf(badgeClz, Int::class.java, String::class.java, Int::class.java, Int::class.java)
+                        )
+                    }
+                    if (newMethod != null) {
+                        hookBeforeIfEnabled(newMethod) { param ->
+                            param.args[4] = Int.MAX_VALUE
+                        }
+                    }
+                }
             }
         } else if (requireMinQQVersion(QQVersion.QQ_9_0_8) || requireMinTimVersion(TIMVersion.TIM_4_0_95_BETA)) {
             // 总消息数量 9.0.8 ~ 9.2.20
@@ -230,23 +249,46 @@ object ShowMsgCount : CommonSwitchFunctionHook(
                     "com.tencent.mobileqq.activity.miniaio.i", "com.tencent.mobileqq.activity.miniaio.h"
                 )
             }
-            // 隐藏会话右上角
-            Initiator.loadClass(floatViewManagerClass)
-                .getDeclaredMethod("updateUnreadCount", Int::class.java, Boolean::class.java)
-                .hookAfter { param ->
-                    (param.thisObject.findFieldObjectAs<ViewGroup> {
-                        type == View::class.java
-                    }.findViewByType(TextView::class.java) as TextView).text = "${param.args[0] as Int}"
-                }
-            // 隐藏会话悬浮消息列表
-            Initiator.loadClass(msgUnreadCallbackClass)
-                .getDeclaredMethod("updateUnreadCount", Int::class.java, Boolean::class.java)
-                .hookAfter { param ->
-                    param.thisObject.findFieldObjectAs<TextView> {
-                        type == TextView::class.java
-                    }.text = "${param.args[0] as Int}"
-                }
+            // 隐藏会话右上角 & 悬浮消息列表
+            hookMiniAioUnread(floatViewManagerClass)
+            hookMiniAioUnread(msgUnreadCallbackClass)
         }
 
+    }
+
+    private fun hookMiniAioUnread(className: String) {
+        val clz = Initiator.load(className) ?: return
+        val method = clz.declaredMethods.singleOrNull {
+            it.name == "updateUnreadCount" &&
+                it.returnType == Void.TYPE &&
+                it.parameterTypes.contentEquals(arrayOf(Int::class.java, Boolean::class.java))
+        } ?: return
+        val textFields = clz.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && TextView::class.java.isAssignableFrom(it.type)
+        }.onEach { it.isAccessible = true }
+        val viewFields = clz.declaredFields.filter {
+            !Modifier.isStatic(it.modifiers) && it.type == View::class.java
+        }.onEach { it.isAccessible = true }
+
+        hookAfterIfEnabled(method) { param ->
+            val count = param.args[0] as? Int ?: return@hookAfterIfEnabled
+            if (count <= 99) return@hookAfterIfEnabled
+            val matches = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<TextView, Boolean>())
+            for (f in textFields) {
+                val tv = f.get(param.thisObject) as? TextView ?: continue
+                if (tv.text?.toString() == "99+") matches.add(tv)
+            }
+            fun collect(v: View) {
+                if (v is TextView) {
+                    if (v.text?.toString() == "99+") matches.add(v)
+                } else if (v is ViewGroup) {
+                    for (i in 0 until v.childCount) collect(v.getChildAt(i))
+                }
+            }
+            for (f in viewFields) {
+                (f.get(param.thisObject) as? ViewGroup)?.let(::collect)
+            }
+            matches.singleOrNull()?.text = count.toString()
+        }
     }
 }

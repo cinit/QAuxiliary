@@ -21,11 +21,12 @@
  */
 package cc.ioctl.hook.ui.title
 
+import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.TextView
 import cc.ioctl.util.HookUtils
 import cc.ioctl.util.HostInfo
-import com.github.kyuubiran.ezxhelper.utils.findField
-import com.github.kyuubiran.ezxhelper.utils.findMethod
 import com.github.kyuubiran.ezxhelper.utils.getObjectAs
 import com.github.kyuubiran.ezxhelper.utils.hookAfter
 import com.github.kyuubiran.ezxhelper.utils.setViewZeroSize
@@ -35,12 +36,12 @@ import io.github.qauxv.base.annotation.UiItemAgentEntry
 import io.github.qauxv.dsl.FunctionEntryRouter
 import io.github.qauxv.hook.CommonSwitchFunctionHook
 import io.github.qauxv.util.Initiator
-import io.github.qauxv.util.Initiator.loadClass
 import io.github.qauxv.util.QQVersion
 import io.github.qauxv.util.hostInfo
 import io.github.qauxv.util.isTim
 import io.github.qauxv.util.requireMinQQVersion
 import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 
 @FunctionHookEntry
 @UiItemAgentEntry
@@ -53,6 +54,45 @@ object RemoveDailySign : CommonSwitchFunctionHook("kr_remove_daily_sign") {
 
     override fun initOnce(): Boolean {
         if (hostInfo.packageName != HostInfo.PACKAGE_NAME_QQ) return false
+        var installed = false
+
+        // QQ 9.1.70+ V3 侧滑栏导航栏
+        Initiator.load("com.tencent.mobileqq.parts.QQSettingMeNavigationPartV3")?.let { part ->
+            val onInitView = part.declaredMethods.singleOrNull {
+                it.name == "onInitView" &&
+                    it.returnType == Void.TYPE &&
+                    it.parameterTypes.contentEquals(arrayOf(View::class.java))
+            }
+            val linearFields = part.declaredFields.filter {
+                it.type == LinearLayout::class.java && !Modifier.isStatic(it.modifiers)
+            }
+            if (onInitView != null && linearFields.isNotEmpty()) {
+                linearFields.forEach { it.isAccessible = true }
+                HookUtils.hookAfterIfEnabled(this, onInitView) { param ->
+                    val sign = linearFields.mapNotNull { it.get(param.thisObject) as? LinearLayout }
+                        .singleOrNull {
+                            it.childCount == 2 &&
+                                it.getChildAt(0).javaClass.name == "com.tencent.image.URLImageView" &&
+                                it.getChildAt(1) is TextView
+                        }
+                        ?: linearFields.singleOrNull { it.name == "i" }?.get(param.thisObject) as? LinearLayout
+                        ?: return@hookAfterIfEnabled
+                    val panel = sign.parent
+                    if (panel is FrameLayout &&
+                        panel.javaClass.name == "com.tencent.mobileqq.widget.RoundFrameLayout" &&
+                        panel.childCount == 2 && panel.getChildAt(1) === sign &&
+                        panel.getChildAt(0).javaClass.name == "com.tencent.qui.quiblurview.QQBlurViewWrapper"
+                    ) {
+                        // 9.3.55+ 胶囊背景为同级 QQBlurViewWrapper，隐藏直接圆角父层并保留外层定位锚点
+                        panel.visibility = View.GONE
+                    } else {
+                        sign.setViewZeroSize()
+                    }
+                }
+                installed = true
+            }
+        }
+
         val callback = HookUtils.afterIfEnabled(this) { param ->
             // em_drawer_sign_up
             val dailySignName = when {
@@ -80,17 +120,19 @@ object RemoveDailySign : CommonSwitchFunctionHook("kr_remove_daily_sign") {
             }
             param.thisObject.getObjectAs<LinearLayout>(dailySignName, LinearLayout::class.java).setViewZeroSize()
         }
-        XposedBridge.hookAllConstructors(
-            loadClass(
-                if (requireMinQQVersion(QQVersion.QQ_8_9_90)) {
-                    "com.tencent.mobileqq.QQSettingMeView"
-                } else if (requireMinQQVersion(QQVersion.QQ_8_9_25)) {
-                    "com.tencent.mobileqq.activity.QQSettingMeView"
-                } else {
-                    "com.tencent.mobileqq.activity.QQSettingMe"
-                }
-            ), callback
-        )
+        Initiator.load(
+            if (requireMinQQVersion(QQVersion.QQ_8_9_90)) {
+                "com.tencent.mobileqq.QQSettingMeView"
+            } else if (requireMinQQVersion(QQVersion.QQ_8_9_25)) {
+                "com.tencent.mobileqq.activity.QQSettingMeView"
+            } else {
+                "com.tencent.mobileqq.activity.QQSettingMe"
+            }
+        )?.let { legacyClass ->
+            if (XposedBridge.hookAllConstructors(legacyClass, callback).isNotEmpty()) {
+                installed = true
+            }
+        }
         // for NT QQ 8.9.68.11450
         val clazz = Initiator.load(
             if (requireMinQQVersion(QQVersion.QQ_8_9_90))
@@ -98,8 +140,8 @@ object RemoveDailySign : CommonSwitchFunctionHook("kr_remove_daily_sign") {
             else "com.tencent.mobileqq.activity.QQSettingMeViewV9"
         )
         if (clazz != null) {
-            clazz.findField {
-                val cz = type
+            val partType = clazz.declaredFields.firstOrNull { f ->
+                val cz = f.type
                 // private final com.tencent.mobileqq.bizParts.a F;
                 if (cz.name.contains(
                         when {
@@ -108,20 +150,13 @@ object RemoveDailySign : CommonSwitchFunctionHook("kr_remove_daily_sign") {
                         }
                     )
                 ) {
-                    var i = 0
-                    // 目标类里面的 LinearLayout 类型的参数一定大于2
-                    for (f in cz.declaredFields) {
-                        if (f.type == LinearLayout::class.java) {
-                            i++
-                        }
-                    }
-                    i > 2
+                    cz.declaredFields.count { it.type == LinearLayout::class.java } > 2
                 } else {
                     false
                 }
-            }
-                .type
-                ?.findMethod { name == "onInitView" }?.hookAfter {
+            }?.type
+            partType?.declaredMethods?.firstOrNull { it.name == "onInitView" }?.let { onInitView ->
+                onInitView.hookAfter {
                     val fields = arrayListOf<Field>()
                     for (f in it.thisObject.javaClass.declaredFields) {
                         if (f.type == LinearLayout::class.java) {
@@ -129,9 +164,12 @@ object RemoveDailySign : CommonSwitchFunctionHook("kr_remove_daily_sign") {
                         }
                     }
                     // private LinearLayout g;
-                    it.thisObject.getObjectAs<LinearLayout>(fields[1].name, LinearLayout::class.java).setViewZeroSize()
+                    val target = fields.getOrNull(1) ?: return@hookAfter
+                    it.thisObject.getObjectAs<LinearLayout>(target.name, LinearLayout::class.java).setViewZeroSize()
                 }
+                installed = true
+            }
         }
-        return true
+        return installed
     }
 }

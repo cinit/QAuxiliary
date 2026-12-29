@@ -63,17 +63,28 @@ import java.util.SortedMap
 import io.github.qauxv.util.PlayQQVersion
 import io.github.qauxv.util.requireRangePlayQQVersion
 
+private fun isV3DrawerOnly(): Boolean {
+    if (!requireMinQQVersion(QQ_8_9_90)) return false
+    if (Initiator.getHostClassLoader() == null) return false
+    return Initiator.load("com.tencent.mobileqq.QQSettingMeView") == null &&
+        Initiator.load("com.tencent.mobileqq.parts.QQSettingMeMenuPanelPartV3") != null
+}
+
 //侧滑栏精简
 @FunctionHookEntry
 @UiItemAgentEntry
 object SimplifyQQSettingMe :
     MultiItemDelayableHook(
         "SimplifyQQSettingMe",
-        targets = arrayOf(
-            QQ_SETTING_ME_CONFIG_CLASS,
-            QQSettingMeABTestHelper_isZPlanExpGroup_New,
-            QQSettingMeABTestHelper_isZplanExpGroup_Old,
-        )
+        targets = if (isV3DrawerOnly()) {
+            arrayOf(QQSettingMeABTestHelper_isZPlanExpGroup_New)
+        } else {
+            arrayOf(
+                QQ_SETTING_ME_CONFIG_CLASS,
+                QQSettingMeABTestHelper_isZPlanExpGroup_New,
+                QQSettingMeABTestHelper_isZplanExpGroup_Old,
+            )
+        }
     ) {
 
     const val MidContentName = "SimplifyQQSettingMe::MidContentName"
@@ -167,12 +178,165 @@ object SimplifyQQSettingMe :
 
     @Throws(Exception::class)
     override fun initOnce() = throwOrTrue {
+        hookV3Menu()
+        hookV3Footer()
+        hookLegacy()
 
-        val kQQSettingMeView = Initiator.loadClass(
+        // 关闭下拉形象展示abtest开关
+        if (activeItems.contains("下拉形象展示")) {
+            val target = if (requireMinQQVersion(QQ_9_0_20)) {
+                QQSettingMeABTestHelper_isZPlanExpGroup_New
+            } else {
+                QQSettingMeABTestHelper_isZplanExpGroup_Old
+            }
+            DexKit.loadMethodFromCache(target)?.hookReturnConstant(false)
+        }
+    }
+
+    private fun hookV3Footer() {
+        hookV3FooterItem("com.tencent.mobileqq.widget.WeatherSettingItem", "当前温度")
+        hookV3FooterItem("com.tencent.mobileqq.widget.NightModeSettingItem", "夜间模式")
+    }
+
+    private fun hookV3FooterItem(className: String, optionName: String) {
+        val itemClass = Initiator.load(className) ?: return
+        val getRootView = itemClass.methods.singleOrNull {
+            !Modifier.isStatic(it.modifiers) &&
+                it.declaringClass != Any::class.java &&
+                it.parameterTypes.isEmpty() &&
+                it.returnType == View::class.java
+        } ?: return
+
+        fun hideFooterView(view: View) {
+            if (!activeItems.contains(optionName)) return
+            val parent = view.parent as? ViewGroup
+            if (parent != null && parent.childCount == 1 && parent.getChildAt(0) === view) {
+                parent.visibility = View.GONE
+            } else {
+                view.visibility = View.GONE
+            }
+        }
+
+        HookUtils.hookAfterIfEnabled(this, getRootView) { param ->
+            if (!itemClass.isInstance(param.thisObject)) return@hookAfterIfEnabled
+            if (!activeItems.contains(optionName)) return@hookAfterIfEnabled
+            val view = param.result as? View ?: return@hookAfterIfEnabled
+            hideFooterView(view)
+            if (view.getTag(0x7f716178) != true) {
+                view.setTag(0x7f716178, true)
+                view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        hideFooterView(v)
+                    }
+
+                    override fun onViewDetachedFromWindow(v: View) = Unit
+                })
+            }
+        }
+    }
+
+    private fun hookV3Menu() {
+        val beanClass = Initiator.load("com.tencent.mobileqq.activity.qqsettingme.config.QQSettingMeBizBean") ?: return
+        val configClass = Initiator.load("com.tencent.mobileqq.activity.qqsettingme.config.QQSettingMeMenuConfigBeanV3") ?: return
+        val panelClass = Initiator.load("com.tencent.mobileqq.parts.QQSettingMeMenuPanelPartV3") ?: return
+        val getBizId = kotlin.runCatching { beanClass.getMethod("n") }.getOrNull()
+            ?.takeIf { it.parameterTypes.isEmpty() && it.returnType == String::class.java } ?: return
+
+        fun hiddenBizIds(): Set<String> = activeItems.mapNotNull { items2Hide[it] }.toSet()
+
+        // 默认菜单：()[[QQSettingMeBizBean
+        configClass.declaredMethods.singleOrNull {
+            it.isPublic &&
+                !Modifier.isStatic(it.modifiers) &&
+                it.parameterTypes.isEmpty() &&
+                it.returnType.componentType?.componentType == beanClass
+        }?.let { defaultMenuMethod ->
+            HookUtils.hookAfterIfEnabled(this, defaultMenuMethod) { param ->
+                val rawGroups = param.result ?: return@hookAfterIfEnabled
+                val hidden = hiddenBizIds()
+                if (hidden.isEmpty()) return@hookAfterIfEnabled
+                val filteredGroups = mutableListOf<Any?>()
+                var changed = false
+                for (g in 0 until Array.getLength(rawGroups)) {
+                    val rawGroup = Array.get(rawGroups, g)
+                    if (rawGroup == null) {
+                        filteredGroups.add(null)
+                        continue
+                    }
+                    val groupLen = Array.getLength(rawGroup)
+                    val kept = mutableListOf<Any?>()
+                    for (i in 0 until groupLen) {
+                        val item = Array.get(rawGroup, i)
+                        val itemId = item?.let { kotlin.runCatching { getBizId.invoke(it) as? String }.getOrNull() }
+                        if (itemId == null || itemId !in hidden) {
+                            kept.add(item)
+                        } else {
+                            changed = true
+                        }
+                    }
+                    if (kept.size == groupLen) {
+                        filteredGroups.add(rawGroup)
+                    } else if (kept.isNotEmpty()) {
+                        val groupArr = Array.newInstance(beanClass, kept.size)
+                        for (i in kept.indices) {
+                            Array.set(groupArr, i, kept[i])
+                        }
+                        filteredGroups.add(groupArr)
+                    }
+                }
+                if (changed) {
+                    val out = Array.newInstance(defaultMenuMethod.returnType.componentType!!, filteredGroups.size)
+                    for (i in filteredGroups.indices) {
+                        Array.set(out, i, filteredGroups[i])
+                    }
+                    param.result = out
+                }
+            }
+        }
+
+        // 下发菜单：private (List):ArrayList
+        panelClass.declaredMethods.singleOrNull {
+            Modifier.isPrivate(it.modifiers) &&
+                !Modifier.isStatic(it.modifiers) &&
+                it.parameterTypes.contentEquals(arrayOf(List::class.java)) &&
+                it.returnType == ArrayList::class.java
+        }?.let { convertMethod ->
+            HookUtils.hookBeforeIfEnabled(this, convertMethod) { param ->
+                val rawGroups = param.args[0] as? List<*> ?: return@hookBeforeIfEnabled
+                val hidden = hiddenBizIds()
+                if (hidden.isEmpty()) return@hookBeforeIfEnabled
+                val filteredGroups = ArrayList<List<Any?>>(rawGroups.size)
+                var changed = false
+                for (groupObj in rawGroups) {
+                    val group = groupObj as? List<*> ?: return@hookBeforeIfEnabled
+                    val kept = ArrayList<Any?>(group.size)
+                    for (item in group) {
+                        if (item != null && beanClass.isInstance(item)) {
+                            val itemId = kotlin.runCatching { getBizId.invoke(item) as? String }.getOrNull()
+                            if (itemId != null && itemId in hidden) {
+                                changed = true
+                                continue
+                            }
+                        }
+                        kept.add(item)
+                    }
+                    if (kept.isNotEmpty() || group.isEmpty()) {
+                        filteredGroups.add(kept)
+                    }
+                }
+                if (changed) {
+                    param.args[0] = filteredGroups
+                }
+            }
+        }
+    }
+
+    private fun hookLegacy() {
+        val kQQSettingMeView = Initiator.load(
             if (requireMinQQVersion(QQVersion.QQ_8_9_90)) "com.tencent.mobileqq.QQSettingMeView"
             else if (requireMinQQVersion(QQVersion.QQ_8_9_25)) "com.tencent.mobileqq.activity.QQSettingMeView"
             else "com.tencent.mobileqq.activity.QQSettingMe"
-        )
+        ) ?: return
         XposedBridge.hookAllConstructors(kQQSettingMeView, HookUtils.afterIfEnabled(this) { param ->
             //中间部分(QQ会员 我的钱包等)
             val midContentName = ConfigTable.getConfig<String>(MidContentName)
@@ -267,9 +431,9 @@ object SimplifyQQSettingMe :
 
         // 转化为View之前删除数据
         if (requireMinQQVersion(QQVersion.QQ_8_9_90)) {
-            val m =
-                DexKit.requireClassFromCache(QQ_SETTING_ME_CONFIG_CLASS).declaredMethods.first { it.isPublic && it.returnType.name.contains("QQSettingMeBizBean") }
-            m.hookAfter { param ->
+            val m = DexKit.loadClassFromCache(QQ_SETTING_ME_CONFIG_CLASS)?.declaredMethods
+                ?.firstOrNull { it.isPublic && it.returnType.componentType?.simpleName == "QQSettingMeBizBean" }
+            m?.hookAfter { param ->
                 val qqSettingMeBizBeanArray = param.result
                 val cSettingMeBizBean = qqSettingMeBizBeanArray::class.java.componentType!!
                 // 先初始化一个可变列表
@@ -299,17 +463,13 @@ object SimplifyQQSettingMe :
 
         // QQ 9.0.80 在xml布局中固定了14个item，这里将上面步骤完成后还未初始化的item隐藏
         if (requireMinQQVersion(QQVersion.QQ_9_0_80)) {
-            "com.tencent.mobileqq.bizParts.QQSettingMeMenuPanelPart".clazz!!.method("onInitView")!!.hookAfter { param ->
-//                val parent=param.thisObject.javaClass.declaredFields.first {
-//                    it.javaClass==ViewGroup::class.java && (it.get(param.thisObject) as ViewGroup).childCount>=14
-//                }.get(param.thisObject) as ViewGroup
-//                val parent = param.thisObject.get("h") as ViewGroup
+            "com.tencent.mobileqq.bizParts.QQSettingMeMenuPanelPart".clazz?.method("onInitView")?.hookAfter { param ->
                 val parent = param.thisObject.javaClass.declaredFields.lastOrNull {
                     it.type == ViewGroup::class.java
                 }?.let {
                     it.isAccessible = true
                     it.get(param.thisObject)
-                } as ViewGroup
+                } as? ViewGroup ?: return@hookAfter
                 parent.children.forEach {
                     if (!it.isClickable) it.setViewZeroSize()
                 }
@@ -346,15 +506,6 @@ object SimplifyQQSettingMe :
                         }
                     }
                 }
-            }
-        }
-
-        // 关闭下拉形象展示abtest开关
-        if (activeItems.contains("下拉形象展示")) {
-            if (requireMinQQVersion(QQ_9_0_20)) {
-                DexKit.requireMethodFromCache(QQSettingMeABTestHelper_isZPlanExpGroup_New).hookReturnConstant(false)
-            } else {
-                DexKit.requireMethodFromCache(QQSettingMeABTestHelper_isZplanExpGroup_Old).hookReturnConstant(false)
             }
         }
     }

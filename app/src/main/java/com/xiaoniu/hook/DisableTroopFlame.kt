@@ -28,35 +28,48 @@ import io.github.qauxv.base.annotation.FunctionHookEntry
 import io.github.qauxv.base.annotation.UiItemAgentEntry
 import io.github.qauxv.dsl.FunctionEntryRouter
 import io.github.qauxv.hook.CommonSwitchFunctionHook
+import io.github.qauxv.util.Initiator
 import io.github.qauxv.util.QQVersion
 import io.github.qauxv.util.requireMinQQVersion
-import xyz.nextalone.util.clazz
 import xyz.nextalone.util.method
 import xyz.nextalone.util.set
-import xyz.nextalone.util.throwOrTrue
+import java.lang.reflect.Method
 
 @FunctionHookEntry
 @UiItemAgentEntry
 object DisableTroopFlame : CommonSwitchFunctionHook() {
     override val name = "屏蔽群火苗"
 
-    override fun initOnce() = throwOrTrue {
+    private fun resolveFlameMethod(): Method? =
+        Initiator.load("com.tencent.mobileqq.troop.flame.api.impl.TroopFlameApiImpl")
+            ?.declaredMethods
+            ?.singleOrNull {
+                it.name == "getFlameViewDataFromPB" &&
+                    it.returnType != Void.TYPE &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0].simpleName == "GroupExtFlameData"
+            }
+
+    override fun initOnce(): Boolean {
         if (requireMinQQVersion(QQVersion.QQ_9_0_75)) {
             // Waiting for a better solution...
-            "com.tencent.mobileqq.troop.flame.api.impl.TroopFlameApiImpl".clazz!!
-                .method("getFlameViewDataFromPB")!!
-                .hookBefore {
-                    it.args[0].set("switchState", 0)
-                    it.args[0].set("state", 0)
-                }
-        } else
-            "Lcom/tencent/mobileqq/troop/flame/api/impl/TroopFlameApiImpl;->getGroupExtFlameData(Lcom/tencent/mobileqq/data/troop/TroopInfoExt;)Ltencent/trpcprotocol/IqunFlameManageSvrPB\$GroupExtFlameData;"
-                .method
-                .hookReturnConstant(null)
+            val method = resolveFlameMethod() ?: return false
+            method.hookBefore {
+                it.args[0].set("switchState", 0)
+                it.args[0].set("state", 0)
+            }
+            return true
+        }
+        "Lcom/tencent/mobileqq/troop/flame/api/impl/TroopFlameApiImpl;->getGroupExtFlameData(Lcom/tencent/mobileqq/data/troop/TroopInfoExt;)Ltencent/trpcprotocol/IqunFlameManageSvrPB\$GroupExtFlameData;"
+            .method
+            .hookReturnConstant(null)
+        return true
     }
 
     override val uiItemLocation = FunctionEntryRouter.Locations.Simplify.CHAT_GROUP_OTHER
 
-    override val isAvailable = requireMinQQVersion(QQVersion.QQ_9_0_35)
+    override val isAvailable: Boolean
+        get() = requireMinQQVersion(QQVersion.QQ_9_0_35) &&
+            (!requireMinQQVersion(QQVersion.QQ_9_0_75) || resolveFlameMethod() != null)
 
 }

@@ -92,7 +92,7 @@ bool PerformNtRecallMsgHook(uint64_t baseAddress) {
             .WithMask(    {0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff})
             .WithStep(4)
             .WithExecMemOnly(true)
-            .WithOffsetsForResult({-0x20, -0x24, -0x28, -0x3c})
+            .WithOffsetsForResult({-0x20, -0x24, -0x28, -0x2c, -0x3c})
             .WithResultValidator(CommonAobScanValidator::kArm64StpX29X30SpImm);
 
     AobScanTarget targetRecallGroupSysMsg;
@@ -104,7 +104,7 @@ bool PerformNtRecallMsgHook(uint64_t baseAddress) {
                 .WithMask(    {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
                 .WithStep(4)
                 .WithExecMemOnly(true)
-                .WithOffsetsForResult({-0x44})
+                .WithOffsetsForResult({-0x34, -0x44})
                 .WithResultValidator(CommonAobScanValidator::kArm64StpX29X30SpImm);
     } else {
          // RecallGroupSysMsg 28 00 40 f9 61 00 80 52 09 8d 40 f8 29 ?? 40 f9

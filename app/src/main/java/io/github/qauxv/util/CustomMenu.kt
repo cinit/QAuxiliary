@@ -23,16 +23,18 @@ package io.github.qauxv.util
 
 import cc.ioctl.util.Reflex
 import com.github.kyuubiran.ezxhelper.utils.findAllMethods
-import com.github.kyuubiran.ezxhelper.utils.findMethod
 import io.github.qauxv.util.dexkit.AbstractQQCustomMenuItem
 import io.github.qauxv.util.dexkit.DexKit
 import net.bytebuddy.ByteBuddy
 import net.bytebuddy.android.AndroidClassLoadingStrategy
 import net.bytebuddy.android.InjectableDexClassLoader
+import net.bytebuddy.description.method.MethodDescription
 import net.bytebuddy.implementation.FixedValue
 import net.bytebuddy.implementation.MethodCall
 import net.bytebuddy.matcher.ElementMatchers
 import java.lang.reflect.Field
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 object CustomMenu {
     @Throws(ReflectiveOperationException::class)
@@ -99,29 +101,56 @@ object CustomMenu {
         return injectionClassLoader
     }
 
+    private fun findAbstractClickMethod(absMenuItem: Class<*>): Method {
+        return absMenuItem.declaredMethods.single {
+            Modifier.isAbstract(it.modifiers) &&
+                it.parameterTypes.isEmpty() &&
+                it.returnType == Void.TYPE
+        }
+    }
+
+    private fun abstractNoArgStringMatcher() =
+        ElementMatchers.isAbstract<MethodDescription>()
+            .and(ElementMatchers.takesArguments(0))
+            .and(ElementMatchers.returns(String::class.java))
+
+    private fun createItemNtInternal(msg: Any, text: String, icon: Int?, id: Int, click: () -> Unit): Any {
+        val msgClass = Initiator.loadClass("com.tencent.mobileqq.aio.msg.AIOMsgItem")
+        val absMenuItem = DexKit.requireClassFromCache(AbstractQQCustomMenuItem)
+        val clickMethod = findAbstractClickMethod(absMenuItem)
+        val baseBuilder = ByteBuddy()
+            .subclass(absMenuItem)
+            .method(abstractNoArgStringMatcher())
+            .intercept(FixedValue.value(text))
+        val idBuilder = if (icon == null) {
+            baseBuilder
+                .method(ElementMatchers.returns(Int::class.java))
+                .intercept(FixedValue.value(id))
+        } else {
+            val (iconName, idName) = absMenuItem
+                .findAllMethods { returnType == Int::class.java && parameterTypes.isEmpty() }
+                .map { it.name }
+            baseBuilder
+                .method(ElementMatchers.named(iconName))
+                .intercept(FixedValue.value(icon))
+                .method(ElementMatchers.named(idName))
+                .intercept(FixedValue.value(id))
+        }
+        val menuItemClass = idBuilder
+            .method(ElementMatchers.`is`(clickMethod))
+            .intercept(MethodCall.call { click() })
+            .make()
+            .load(getOrCreateInjectionClassLoader(absMenuItem.classLoader!!), strategy)
+            .loaded
+        return menuItemClass.getDeclaredConstructor(msgClass).newInstance(msg)
+    }
+
     /**
      * Remember to add DexKitTarget AbstractQQCustomMenuItem to the constructor!
      */
     @JvmStatic
     fun createItemNt(msg: Any, text: String, id: Int, click: () -> Unit): Any {
-        val msgClass = Initiator.loadClass("com.tencent.mobileqq.aio.msg.AIOMsgItem")
-        val absMenuItem = DexKit.requireClassFromCache(AbstractQQCustomMenuItem)
-        val clickName = absMenuItem.findMethod {
-            returnType == Void.TYPE && parameterTypes.isEmpty()
-        }.name
-        val menuItemClass = ByteBuddy()
-            .subclass(absMenuItem)
-            .method(ElementMatchers.returns(String::class.java))
-            .intercept(FixedValue.value(text))
-            .method(ElementMatchers.returns(Int::class.java))
-            .intercept(FixedValue.value(id))
-            .method(ElementMatchers.named(clickName))
-            .intercept(MethodCall.call { click() })
-            .make()
-            .load(getOrCreateInjectionClassLoader(absMenuItem.classLoader!!), strategy)
-            .loaded
-        return menuItemClass.getDeclaredConstructor(msgClass)
-            .newInstance(msg)
+        return createItemNtInternal(msg, text, null, id, click)
     }
 
     /**
@@ -129,25 +158,10 @@ object CustomMenu {
      */
     @JvmStatic
     fun createItemIconNt(msg: Any, text: String, icon: Int, id: Int, click: () -> Unit): Any {
-        if (!requireMinQQVersion(QQVersion.QQ_9_0_0) && !requireMinTimVersion(TIMVersion.TIM_4_0_95_BETA)) return createItemNt(msg, text, id, click)
-        val msgClass = Initiator.loadClass("com.tencent.mobileqq.aio.msg.AIOMsgItem")
-        val absMenuItem = DexKit.requireClassFromCache(AbstractQQCustomMenuItem)
-        val (iconName, idName) = absMenuItem.findAllMethods { returnType == Int::class.java && parameterTypes.isEmpty() }.map { it.name }
-        val clickName = absMenuItem.findMethod { returnType == Void.TYPE && parameterTypes.isEmpty() }.name
-        val menuItemClass = ByteBuddy()
-            .subclass(absMenuItem)
-            .method(ElementMatchers.returns(String::class.java))
-            .intercept(FixedValue.value(text))
-            .method(ElementMatchers.named(iconName))
-            .intercept(FixedValue.value(icon))
-            .method(ElementMatchers.named(idName))
-            .intercept(FixedValue.value(id))
-            .method(ElementMatchers.named(clickName))
-            .intercept(MethodCall.call { click() })
-            .make()
-            .load(getOrCreateInjectionClassLoader(absMenuItem.classLoader!!), strategy)
-            .loaded
-        return menuItemClass.getDeclaredConstructor(msgClass).newInstance(msg)
+        if (!requireMinQQVersion(QQVersion.QQ_9_0_0) && !requireMinTimVersion(TIMVersion.TIM_4_0_95_BETA)) {
+            return createItemNt(msg, text, id, click)
+        }
+        return createItemNtInternal(msg, text, icon, id, click)
     }
 
     fun checkArrayElementNonNull(array: Array<Any?>?) {

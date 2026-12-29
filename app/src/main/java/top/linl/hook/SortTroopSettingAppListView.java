@@ -37,8 +37,8 @@ import io.github.qauxv.base.annotation.UiItemAgentEntry;
 import io.github.qauxv.dsl.FunctionEntryRouter;
 import io.github.qauxv.hook.CommonSwitchFunctionHook;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.ListIterator;
 import top.linl.util.ScreenParamUtils;
 import top.linl.util.reflect.ClassUtils;
 import top.linl.util.reflect.FieldUtils;
@@ -71,30 +71,31 @@ public class SortTroopSettingAppListView extends CommonSwitchFunctionHook {
                     .name("assembleParts")
                     .returnType(List.class)
                     .get();
-            HookUtils.hookAfterIfEnabled(this,assemblePartsMethod,param -> {
-                List<Object> partList = (List<Object>) param.getResult();
-                Class<?> troopAppClass = ClassUtils.getClass("com.tencent.mobileqq.troop.troopsetting.part.TroopSettingAppPart");
-                Class<?> memberInfoPartClass = ClassUtils.getClass("com.tencent.mobileqq.troop.troopsetting.part.TroopSettingMemberInfoPart");
-                Object troopAppPart = null;
-                ListIterator<Object> iterator = partList.listIterator();
-                int memberInfoPartIndex = 0;
-                boolean isStopSelfIncrementing = false;
-                while (iterator.hasNext()) {
-                    if (!isStopSelfIncrementing) memberInfoPartIndex++;
-                    Object nextPart = iterator.next();
-                    //定位群成员卡片(part)的位置索引
-                    if (nextPart.getClass() == memberInfoPartClass) {
-                        isStopSelfIncrementing = true;
-                    }
-                    //获取群应用的part
-                    if (nextPart.getClass() == troopAppClass) {
-                        troopAppPart = nextPart;
-                        iterator.remove();
-                        break;
+            HookUtils.hookAfterIfEnabled(this, assemblePartsMethod, param -> {
+                Object result = param.getResult();
+                if (!(result instanceof List)) return;
+                List<?> partList = (List<?>) result;
+                int appIndex = -1;
+                int memberIndex = -1;
+                for (int i = 0; i < partList.size(); i++) {
+                    Object part = partList.get(i);
+                    if (part == null) continue;
+                    String name = part.getClass().getName();
+                    if ("com.tencent.mobileqq.troop.troopsetting.part.TroopSettingAppPart".equals(name)
+                            || "com.tencent.mobileqq.troop.troopsetting.part.TroopSettingAppPart9250".equals(name)) {
+                        if (appIndex != -1) return;
+                        appIndex = i;
+                    } else if ("com.tencent.mobileqq.troop.troopsetting.part.TroopSettingMemberInfoPart".equals(name)
+                            || "com.tencent.mobileqq.troop.troopsetting.modules.topic.TopicTroopSettingMemberInfoPart".equals(name)) {
+                        if (memberIndex != -1) return;
+                        memberIndex = i;
                     }
                 }
-                if (troopAppPart == null) throw new RuntimeException("troop app list is null");
-                partList.add(memberInfoPartIndex, troopAppPart);
+                if (appIndex == -1 || memberIndex == -1 || appIndex == memberIndex + 1) return;
+                List<Object> reordered = new ArrayList<>(partList);
+                Object troopAppPart = reordered.remove(appIndex);
+                reordered.add(memberIndex + (appIndex < memberIndex ? 0 : 1), troopAppPart);
+                param.setResult(reordered);
             });
             return true;
         } catch (Exception e) {
