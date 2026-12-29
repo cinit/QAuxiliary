@@ -1413,3 +1413,33 @@ data object FriendDeleteCallbackClass : DexKitTarget.UsingDexKitBridge() {
         }.single().methods.first { it.name == "onUpdateBatch8" }
     }
 }
+
+data object AIOPinnedEmojiUseCase_GetPinnedEmojis : DexKitTarget.UsingDexKitBridge() {
+    override val findMethod = true
+    override val declaringClass = ""
+    override val finder: DexKitBridgeFinder = { bridge ->
+        bridge.findMethod {
+            searchPackages("com.tencent.mobileqq.aio.msglist.holder.component.msgtail.aiopinnedemoji")
+            matcher {
+                returnType(List::class.java)
+                paramTypes("com.tencent.mobileqq.aio.msg.AIOMsgItem", null)
+                usingStrings("AIOPinnedEmojiUseCase", "empty_config", "all_invalid")
+            }
+        }.single()
+    }
+}
+
+data object GroupFileAdVM_LoadAd : DexKitTarget.UsingDexKitBridge() {
+    override val findMethod = true
+    override val declaringClass = ""
+    override val finder: DexKitBridgeFinder = { bridge ->
+        bridge.findMethod {
+            searchPackages("group_file.group_file_home_modern.component.ad")
+            matcher {
+                returnType(Void.TYPE)
+                paramTypes("int")
+                usingStrings("gf.home.GROUP_FILE_AD.VM", "onFileListLoaded fileCount=")
+            }
+        }.single()
+    }
+}
